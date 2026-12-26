@@ -180,7 +180,7 @@ export class Snake {
     this.heading += Math.max(-max, Math.min(max, diff))
   }
 
-  update(dt: number, speed: number, arena: number): void {
+  update(dt: number, speed: number, arena: number, boostMult = 1.55): void {
     if (!this.alive) return
     this.invuln = Math.max(0, this.invuln - dt)
     this.chomp = Math.max(0, this.chomp - dt)
@@ -195,7 +195,7 @@ export class Snake {
         this.hopVy = 0
       }
     }
-    const boost = (this.boosting && this.size > 8) || this.dash > 0 ? 1.55 : 1
+    const boost = (this.boosting && this.size > 8) || this.dash > 0 ? boostMult : 1
     const step = speed * boost * dt
     this.x += Math.sin(this.heading) * step
     this.z += Math.cos(this.heading) * step
