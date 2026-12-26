@@ -35,7 +35,14 @@ type Mode = 'home' | 'play' | 'pause' | 'over'
 
 const _proj = new THREE.Vector3()
 const PERSONALITIES: AiPersonality[] = ['timid', 'hunter', 'brute', 'hunter', 'timid', 'brute']
-const STEER_DEADZONE = 1.45
+const STEER_DEADZONE = 2.2
+const STEER_SMOOTH = 7.2
+const PLAYER_SPEED = 6.15
+const PLAYER_TURN_MAX = 3.55
+const PLAYER_KEY_TURN_MAX = 2.35
+const TURN_DAMP = 7.4
+const TURN_FULL_ANGLE = Math.PI * 0.78
+const BOOST_MULT = 1.58
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id)
@@ -84,6 +91,9 @@ export class Game {
   private ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
   private hit = new THREE.Vector3()
   private lastComboShown = 1
+  private steerSmooth: { x: number; z: number } | null = null
+  private steerOmega = 0
+  private playSteerTarget: { x: number; z: number } | null = null
 
   constructor() {
     this.canvas = el<HTMLCanvasElement>('view')
@@ -292,6 +302,7 @@ export class Game {
     this.missionProgress = 0
     this.tierIndex = 0
     this.powers = { speed: 0, magnet: 0, shield: 0, growth: 0 }
+    this.resetSteer()
     this.player = new Snake('Zoya', this.save.skin, true)
     this.player.spawn(0, 0, 0, START_SIZE + this.save.upgrades.start * 2)
     this.player.setAura(evolutionFor(this.player.size).aura)
@@ -326,7 +337,10 @@ export class Game {
     el('over-screen').hidden = mode !== 'over'
     if (mode !== 'home') el('shop-screen').hidden = true
     this.input.setEnabled(mode === 'play')
-    if (mode !== 'play') this.guide.hide()
+    if (mode !== 'play') {
+      this.guide.hide()
+      this.resetSteer()
+    }
     for (const snake of this.snakes) snake.tag.hidden = mode === 'home' || mode === 'over'
   }
 
@@ -380,6 +394,8 @@ export class Game {
     }
     this.attract += dt
     const playing = this.mode === 'play'
+    if (playing) this.playSteerTarget = this.smoothFingerTarget(dt)
+    else this.playSteerTarget = null
     if (playing || this.mode === 'home') {
       const magnetTarget = playing && this.player ? this.player : null
       const range = this.magnetRange()
@@ -426,12 +442,64 @@ export class Game {
     return this.pointerToGround(this.input.pointerX, this.input.pointerY)
   }
 
+  private resetSteer(): void {
+    this.steerSmooth = null
+    this.steerOmega = 0
+    this.playSteerTarget = null
+  }
+
+  private smoothFingerTarget(dt: number): { x: number; z: number } | null {
+    const raw = this.fingerTarget()
+    if (!raw) {
+      this.steerSmooth = null
+      return null
+    }
+    if (!this.steerSmooth) {
+      this.steerSmooth = { x: raw.x, z: raw.z }
+      return this.steerSmooth
+    }
+    const blend = 1 - Math.exp(-STEER_SMOOTH * dt)
+    this.steerSmooth.x += (raw.x - this.steerSmooth.x) * blend
+    this.steerSmooth.z += (raw.z - this.steerSmooth.z) * blend
+    return this.steerSmooth
+  }
+
+  private wrapAngle(diff: number): number {
+    while (diff > Math.PI) diff -= Math.PI * 2
+    while (diff < -Math.PI) diff += Math.PI * 2
+    return diff
+  }
+
+  private turnGain(absDiff: number): number {
+    const t = Math.min(1, absDiff / TURN_FULL_ANGLE)
+    return t * t * (3 - 2 * t)
+  }
+
+  private steerToward(snake: Snake, desired: number, dt: number, maxRate: number): void {
+    const diff = this.wrapAngle(desired - snake.heading)
+    const desiredOmega = Math.sign(diff) * maxRate * this.turnGain(Math.abs(diff))
+    const damp = 1 - Math.exp(-TURN_DAMP * dt)
+    this.steerOmega += (desiredOmega - this.steerOmega) * damp
+    const step = this.steerOmega * dt
+    if (Math.abs(step) >= Math.abs(diff) && Math.sign(step) === Math.sign(diff)) {
+      snake.heading += diff
+      this.steerOmega = 0
+      return
+    }
+    snake.heading += step
+  }
+
+  private easeSteer(snake: Snake, dt: number): void {
+    this.steerOmega *= Math.exp(-TURN_DAMP * dt)
+    snake.heading += this.steerOmega * dt
+  }
+
   private updateSteerGuide(playing: boolean): void {
     if (!playing || !this.player?.alive) {
       this.guide.hide()
       return
     }
-    const target = this.fingerTarget()
+    const target = this.playSteerTarget
     if (!target) {
       this.guide.hide()
       return
@@ -449,13 +517,16 @@ export class Game {
     for (const snake of this.snakes) {
       if (!snake.alive) continue
       if (snake.isPlayer && playing) {
-        const target = this.fingerTarget()
+        const target = this.playSteerTarget
         if (target) {
           const dx = target.x - snake.x
           const dz = target.z - snake.z
-          if (Math.hypot(dx, dz) >= STEER_DEADZONE) snake.turnToward(Math.atan2(dx, dz), dt, 7.4)
+          if (Math.hypot(dx, dz) >= STEER_DEADZONE) this.steerToward(snake, Math.atan2(dx, dz), dt, PLAYER_TURN_MAX)
+          else this.easeSteer(snake, dt)
         } else if (this.input.keyAngle !== null) {
-          snake.turnToward(this.camYaw + this.input.keyAngle, dt, 4.2)
+          this.steerToward(snake, this.camYaw + this.input.keyAngle, dt, PLAYER_KEY_TURN_MAX)
+        } else {
+          this.easeSteer(snake, dt)
         }
         const drain = 0.38 - this.save.upgrades.boost * 0.04
         const regen = 0.22 + this.save.upgrades.boost * 0.035
@@ -467,9 +538,9 @@ export class Game {
       } else {
         this.thinkAi(snake, dt)
       }
-      let speed = snake.isPlayer ? 7.4 : snake.isBoss ? 5.6 : 6.2
+      let speed = snake.isPlayer ? PLAYER_SPEED : snake.isBoss ? 5.6 : 6.2
       if (snake.isPlayer && this.powers.speed > 0) speed *= 1.4
-      snake.update(dt, speed, ARENA)
+      snake.update(dt, speed, ARENA, snake.isPlayer ? BOOST_MULT : 1.55)
     }
     if (playing) {
       for (const key of Object.keys(this.powers) as PowerId[]) {
