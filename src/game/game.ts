@@ -1,0 +1,837 @@
+import * as THREE from 'three'
+import {
+  AI_COUNT,
+  AI_NAMES,
+  AI_SKINS,
+  ARENA,
+  BIOMES,
+  MISSIONS,
+  POWERS,
+  SKINS,
+  START_SIZE,
+  UPGRADE_COSTS,
+  UPGRADES,
+  evolutionFor,
+  evolutionIndex,
+  gemWord,
+  skinById,
+  type AiPersonality,
+  type BiomeId,
+  type MissionKind,
+  type PowerId,
+  type SkinId,
+  type UpgradeId,
+} from './config'
+import { ArenaToys } from './arena'
+import { GameAudio } from './audio'
+import { Input } from './input'
+import { Particles } from './particles'
+import { PickupField } from './pickups'
+import { Snake } from './snake'
+import { loadSave, writeSave, type SaveData } from './storage'
+import { buildWorld, disposeWorld, type WorldHandle } from './world'
+
+type Mode = 'home' | 'play' | 'pause' | 'over'
+
+const _proj = new THREE.Vector3()
+const PERSONALITIES: AiPersonality[] = ['timid', 'hunter', 'brute', 'hunter', 'timid', 'brute']
+
+function el<T extends HTMLElement>(id: string): T {
+  const node = document.getElementById(id)
+  if (!node) throw new Error(`Missing #${id}`)
+  return node as T
+}
+
+export class Game {
+  private renderer: THREE.WebGLRenderer
+  private scene = new THREE.Scene()
+  private camera = new THREE.PerspectiveCamera(58, 1, 0.1, 120)
+  private canvas: HTMLCanvasElement
+  private input: Input
+  private audio = new GameAudio()
+  private save: SaveData = loadSave()
+  private world: WorldHandle | null = null
+  private pickups = new PickupField()
+  private toys = new ArenaToys()
+  private particles = new Particles()
+  private snakes: Snake[] = []
+  private player: Snake | null = null
+  private boss: Snake | null = null
+  private mode: Mode = 'home'
+  private camYaw = 0
+  private energy = 1
+  private roundGems = 0
+  private combo = 0
+  private comboTimer = 0
+  private powers: Record<PowerId, number> = { speed: 0, magnet: 0, shield: 0, growth: 0 }
+  private last = performance.now()
+  private attract = 0
+  private bossCooldown = 18
+  private bossDrop = 0
+  private missionIndex = 0
+  private missionProgress = 0
+  private tierIndex = 0
+  private bannerTimer = 0
+  private hemi: THREE.HemisphereLight
+  private sun: THREE.DirectionalLight
+
+  constructor() {
+    this.canvas = el<HTMLCanvasElement>('view')
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+      alpha: false,
+    })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x88aa66, 1.05)
+    this.sun = new THREE.DirectionalLight(0xfff4d6, 1.15)
+    this.sun.position.set(12, 22, 8)
+    this.scene.add(this.hemi, this.sun, this.pickups.group, this.toys.group, this.particles.mesh)
+    this.input = new Input(
+      this.canvas,
+      el('joystick'),
+      el('joystick').querySelector('.joy-knob') as HTMLElement,
+      el<HTMLButtonElement>('boost-btn'),
+    )
+    this.input.onBoostStart = () => {
+      this.audio.play('boost')
+      if (navigator.vibrate) navigator.vibrate(12)
+    }
+    this.audio.setMuted(this.save.muted)
+    this.bindUi()
+    this.applyBiome(this.save.biome)
+    this.spawnAttract()
+    this.resize()
+    window.addEventListener('resize', () => this.resize())
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.mode === 'play') this.setMode('pause')
+    })
+    this.syncHome()
+    this.loop(performance.now())
+  }
+
+  private bindUi(): void {
+    const unlock = () => this.audio.unlock()
+    window.addEventListener('pointerdown', unlock, { once: true })
+
+    el('play-btn').addEventListener('click', () => {
+      this.audio.play('click')
+      this.startRound()
+    })
+    el('again-btn').addEventListener('click', () => {
+      this.audio.play('click')
+      this.startRound()
+    })
+    el('pause-btn').addEventListener('click', () => this.setMode('pause'))
+    el('resume-btn').addEventListener('click', () => this.setMode('play'))
+    el('home-btn').addEventListener('click', () => this.goHome())
+    el('over-home-btn').addEventListener('click', () => this.goHome())
+    el('shop-btn').addEventListener('click', () => {
+      this.audio.play('click')
+      el('shop-screen').hidden = false
+      this.renderShop()
+    })
+    el('shop-close').addEventListener('click', () => {
+      this.audio.play('click')
+      el('shop-screen').hidden = true
+      this.syncHome()
+    })
+    el('mute-btn').addEventListener('click', () => {
+      this.save.muted = !this.save.muted
+      this.audio.setMuted(this.save.muted)
+      writeSave(this.save)
+      this.syncMute()
+    })
+
+    const biomeRow = el('biome-row')
+    for (const biome of BIOMES) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'choice'
+      btn.dataset.biome = biome.id
+      btn.innerHTML = `<strong>${biome.name}</strong><small>${biome.blurb}</small>`
+      btn.addEventListener('click', () => {
+        this.audio.play('click')
+        this.save.biome = biome.id
+        writeSave(this.save)
+        this.applyBiome(biome.id)
+        this.syncHome()
+      })
+      biomeRow.appendChild(btn)
+    }
+
+    const skinGrid = el('skin-grid')
+    for (const skin of SKINS) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'skin'
+      btn.dataset.skin = skin.id
+      btn.addEventListener('click', () => this.chooseSkin(skin.id))
+      skinGrid.appendChild(btn)
+    }
+
+    const tip = el('ios-tip')
+    const nav = navigator as Navigator & { standalone?: boolean }
+    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    const standalone = window.matchMedia('(display-mode: standalone)').matches || Boolean(nav.standalone)
+    tip.hidden = !(ios && !standalone)
+    this.syncMute()
+  }
+
+  private chooseSkin(id: SkinId): void {
+    const skin = skinById(id)
+    if (!this.save.unlocked.includes(id)) {
+      if (this.save.gems < skin.cost) {
+        this.audio.play('click')
+        return
+      }
+      this.save.gems -= skin.cost
+      this.save.unlocked.push(id)
+      this.audio.play('unlock')
+    } else {
+      this.audio.play('click')
+    }
+    this.save.skin = id
+    writeSave(this.save)
+    this.syncHome()
+  }
+
+  private renderShop(): void {
+    el('shop-gems').textContent = String(this.save.gems)
+    const list = el('shop-list')
+    list.innerHTML = ''
+    for (const upgrade of UPGRADES) {
+      const level = this.save.upgrades[upgrade.id]
+      const maxed = level >= 5
+      const cost = maxed ? 0 : UPGRADE_COSTS[level]
+      const row = document.createElement('div')
+      row.className = 'shop-row'
+      row.innerHTML = `<div><strong>${upgrade.name}</strong><small>${upgrade.blurb}</small><span class="pips">${'●'.repeat(level)}${'○'.repeat(5 - level)}</span></div>`
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'shop-buy'
+      btn.textContent = maxed ? 'Najwyższy' : `${cost} ${gemWord(cost)}`
+      btn.disabled = maxed || this.save.gems < cost
+      btn.addEventListener('click', () => this.buyUpgrade(upgrade.id))
+      row.appendChild(btn)
+      list.appendChild(row)
+    }
+  }
+
+  private buyUpgrade(id: UpgradeId): void {
+    const level = this.save.upgrades[id]
+    if (level >= 5) return
+    const cost = UPGRADE_COSTS[level]
+    if (this.save.gems < cost) {
+      this.audio.play('click')
+      return
+    }
+    this.save.gems -= cost
+    this.save.upgrades[id] = level + 1
+    writeSave(this.save)
+    this.audio.play('unlock')
+    this.renderShop()
+    this.syncHome()
+  }
+
+  private applyBiome(id: BiomeId): void {
+    if (this.world) disposeWorld(this.world, this.scene)
+    this.world = buildWorld(id)
+    this.scene.add(this.world.group)
+    this.scene.background = new THREE.Color(this.world.sky)
+    this.scene.fog = new THREE.Fog(this.world.fog, 28, 62)
+    this.hemi.groundColor = new THREE.Color(id === 'snow' ? 0xddeeff : id === 'candy' ? 0xffc1dc : 0x88aa66)
+  }
+
+  private spawnAttract(): void {
+    this.clearSnakes()
+    this.pickups.reset()
+    this.toys.reset()
+    this.boss = null
+    for (let i = 0; i < AI_COUNT; i++) this.snakes.push(this.makeAi(i))
+  }
+
+  private makeAi(index: number): Snake {
+    const snake = new Snake(AI_NAMES[index % AI_NAMES.length], AI_SKINS[index % AI_SKINS.length], false)
+    snake.personality = PERSONALITIES[index % PERSONALITIES.length]
+    const a = (index / AI_COUNT) * Math.PI * 2
+    const r = 8 + (index % 5) * 2.5
+    const size = snake.personality === 'brute' ? 12 + (index % 5) * 2 : 6 + (index % 6) * 1.6
+    snake.spawn(Math.cos(a) * r, Math.sin(a) * r, a + 1.2, size)
+    this.scene.add(snake.group)
+    document.body.appendChild(snake.tag)
+    return snake
+  }
+
+  private startRound(): void {
+    this.audio.unlock()
+    el('shop-screen').hidden = true
+    this.clearSnakes()
+    this.pickups.reset()
+    this.toys.reset()
+    this.roundGems = 0
+    this.combo = 0
+    this.comboTimer = 0
+    this.energy = 1
+    this.bossCooldown = 16
+    this.bossDrop = 0
+    this.missionIndex = 0
+    this.missionProgress = 0
+    this.tierIndex = 0
+    this.powers = { speed: 0, magnet: 0, shield: 0, growth: 0 }
+    this.player = new Snake('Zoya', this.save.skin, true)
+    this.player.spawn(0, 0, 0, START_SIZE + this.save.upgrades.start * 2)
+    this.player.setAura(evolutionFor(this.player.size).aura)
+    this.scene.add(this.player.group)
+    document.body.appendChild(this.player.tag)
+    this.snakes.push(this.player)
+    for (let i = 0; i < AI_COUNT; i++) this.snakes.push(this.makeAi(i))
+    this.boss = null
+    this.setMode('play')
+    this.showBanner('Nowa misja!', MISSIONS[0].text)
+  }
+
+  private goHome(): void {
+    this.player = null
+    this.boss = null
+    this.spawnAttract()
+    this.setMode('home')
+    this.syncHome()
+  }
+
+  private clearSnakes(): void {
+    for (const snake of this.snakes) snake.dispose(this.scene)
+    this.snakes = []
+  }
+
+  private setMode(mode: Mode): void {
+    this.mode = mode
+    el('home').hidden = mode !== 'home'
+    el('hud').hidden = mode !== 'play' && mode !== 'pause'
+    el('boost-btn').hidden = mode !== 'play'
+    el('pause-screen').hidden = mode !== 'pause'
+    el('over-screen').hidden = mode !== 'over'
+    if (mode !== 'home') el('shop-screen').hidden = true
+    if (mode !== 'play') el('joystick').hidden = true
+    for (const snake of this.snakes) snake.tag.hidden = mode === 'home' || mode === 'over'
+  }
+
+  private syncHome(): void {
+    el('home-best').textContent = String(this.save.best)
+    el('home-gems').textContent = String(this.save.gems)
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#biome-row .choice'))) {
+      btn.classList.toggle('selected', btn.dataset.biome === this.save.biome)
+    }
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#skin-grid .skin'))) {
+      const id = btn.dataset.skin as SkinId
+      const skin = skinById(id)
+      const locked = !this.save.unlocked.includes(id)
+      btn.classList.toggle('selected', this.save.skin === id)
+      btn.classList.toggle('locked', locked)
+      btn.innerHTML = `<strong>${skin.name}</strong><small>${locked ? `${skin.cost} ${gemWord(skin.cost)}` : 'Gotowa'}</small>`
+    }
+  }
+
+  private syncMute(): void {
+    const mute = el('mute-btn')
+    mute.textContent = this.save.muted ? '🔇' : '🔊'
+    mute.setAttribute('aria-label', this.save.muted ? 'Włącz dźwięk' : 'Wycisz')
+  }
+
+  private resize(): void {
+    const w = window.innerWidth
+    const h = window.innerHeight
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+    this.renderer.setSize(w, h, false)
+  }
+
+  private loop = (now: number): void => {
+    const dt = Math.min(0.05, (now - this.last) / 1000)
+    this.last = now
+    this.update(dt)
+    this.renderer.render(this.scene, this.camera)
+    requestAnimationFrame(this.loop)
+  }
+
+  private update(dt: number): void {
+    if (this.world) {
+      for (const cloud of this.world.clouds) {
+        cloud.position.x += dt * 0.7
+        if (cloud.position.x > 32) cloud.position.x = -32
+      }
+    }
+    this.attract += dt
+    const playing = this.mode === 'play'
+    if (playing || this.mode === 'home') {
+      const magnetTarget = playing && this.player ? this.player : null
+      const range = this.magnetRange()
+      this.pickups.update(dt, magnetTarget && (this.powers.magnet > 0 || range > 1.5) ? magnetTarget : null, Math.max(range, this.powers.magnet > 0 ? 8 : 0))
+      this.toys.update(dt)
+      this.particles.update(dt)
+      this.stepSnakes(dt, playing)
+      this.resolveCollisions(playing)
+      this.rankSnakes()
+      if (playing) this.updateEvents(dt)
+    }
+    this.bannerTimer = Math.max(0, this.bannerTimer - dt)
+    if (this.bannerTimer === 0) el('reward-banner').hidden = true
+    this.updateCamera(dt, playing)
+    this.updateHud()
+    this.updateTags()
+  }
+
+  private magnetRange(): number {
+    const evo = this.player ? evolutionIndex(this.player.size) : 0
+    const power = this.powers.magnet > 0 ? 8 + this.save.upgrades.magnet * 1.4 : 0
+    return Math.max(power, this.save.upgrades.magnet * 1.1 + evo * 0.7)
+  }
+
+  private powerDuration(id: PowerId): number {
+    return POWERS[id].duration * (1 + this.save.upgrades.shield * 0.12)
+  }
+
+  private stepSnakes(dt: number, playing: boolean): void {
+    const playerScreen = this.player ? this.project(this.player.x, 1 + this.player.hopY, this.player.z) : null
+    this.input.sample(playerScreen)
+    if (this.player) {
+      const tier = evolutionIndex(this.player.size)
+      this.player.chompBonus = tier * 0.12
+      this.player.setAura(playing ? evolutionFor(this.player.size).aura : null)
+    }
+    for (const snake of this.snakes) {
+      if (!snake.alive) continue
+      if (snake.isPlayer && playing) {
+        const offset = this.input.desiredOffset()
+        if (offset !== null) snake.turnToward(this.camYaw + offset, dt, 4.2)
+        const drain = 0.38 - this.save.upgrades.boost * 0.04
+        const regen = 0.22 + this.save.upgrades.boost * 0.035
+        const wantBoost = this.input.boosting && this.energy > 0.05
+        snake.boosting = wantBoost
+        if (wantBoost) this.energy = Math.max(0, this.energy - dt * drain)
+        else this.energy = Math.min(1, this.energy + dt * regen)
+        if (snake.boosting) this.particles.trail(snake.x, 0.4 + snake.hopY, snake.z, skinById(snake.skin).body)
+      } else {
+        this.thinkAi(snake, dt)
+      }
+      let speed = snake.isPlayer ? 7.4 : snake.isBoss ? 5.6 : 6.2
+      if (snake.isPlayer && this.powers.speed > 0) speed *= 1.4
+      snake.update(dt, speed, ARENA)
+    }
+    if (playing) {
+      for (const key of Object.keys(this.powers) as PowerId[]) {
+        this.powers[key] = Math.max(0, this.powers[key] - dt)
+      }
+      this.comboTimer = Math.max(0, this.comboTimer - dt)
+      if (this.comboTimer === 0) this.combo = 0
+    }
+  }
+
+  private thinkAi(snake: Snake, dt: number): void {
+    snake.think -= dt
+    if (snake.dash > 0) {
+      snake.boosting = true
+      return
+    }
+    if (snake.think <= 0) {
+      snake.think = 0.22 + Math.random() * 0.3
+      let targetX = snake.x + Math.sin(snake.wander) * 6
+      let targetZ = snake.z + Math.cos(snake.wander) * 6
+      snake.wander += (Math.random() - 0.5) * 1.2
+
+      if (snake.isBoss && this.player?.alive) {
+        targetX = this.player.x
+        targetZ = this.player.z
+      } else if (snake.personality === 'hunter') {
+        let best = 999
+        for (const item of this.pickups.items) {
+          if (!item.alive) continue
+          const d = Math.hypot(item.x - snake.x, item.z - snake.z)
+          if (d < best && d < 12) {
+            best = d
+            targetX = item.x
+            targetZ = item.z
+          }
+        }
+        for (const chest of this.toys.chests) {
+          if (!chest.alive) continue
+          const d = Math.hypot(chest.x - snake.x, chest.z - snake.z)
+          if (d < best && d < 12) {
+            best = d
+            targetX = chest.x
+            targetZ = chest.z
+          }
+        }
+      }
+
+      const threat = this.player?.alive ? this.player : null
+      for (const other of this.snakes) {
+        if (!other.alive || other === snake) continue
+        const d = Math.hypot(other.x - snake.x, other.z - snake.z)
+        const scary = other.size > snake.size + 1 && d < (snake.personality === 'timid' ? 8 : 6)
+        if (scary || (snake.personality === 'timid' && threat && threat.size > snake.size + 1 && Math.hypot(threat.x - snake.x, threat.z - snake.z) < 8)) {
+          const from = scary ? other : threat
+          if (from) {
+            targetX = snake.x - (from.x - snake.x)
+            targetZ = snake.z - (from.z - snake.z)
+          }
+        } else if (snake.personality !== 'timid' && other.size + 1 < snake.size && d < 7 && Math.random() < 0.4) {
+          targetX = other.x
+          targetZ = other.z
+        }
+      }
+
+      if ((snake.personality === 'brute' || snake.isBoss) && this.player?.alive) {
+        const d = Math.hypot(this.player.x - snake.x, this.player.z - snake.z)
+        if (d < 7 && snake.telegraph <= 0 && snake.size > this.player.size) {
+          snake.telegraph = 0.7
+          snake.think = 0.7
+        }
+      }
+      snake.turnToward(Math.atan2(targetX - snake.x, targetZ - snake.z), 1, 8)
+    }
+    if (snake.telegraph > 0 && snake.telegraph < 0.08 && snake.dash <= 0) snake.dash = 0.42
+    snake.boosting = snake.dash > 0
+  }
+
+  private resolveCollisions(playing: boolean): void {
+    const reach = 0.55 + (this.player?.chompBonus ?? 0)
+    for (const snake of this.snakes) {
+      if (!snake.alive) continue
+      for (const item of this.pickups.items) {
+        if (!item.alive) continue
+        if (Math.hypot(item.x - snake.x, item.z - snake.z) < snake.radius + reach) {
+          item.alive = false
+          const comboMult = snake.isPlayer ? this.comboMultiplier() : 1
+          const growthMult = snake.isPlayer && this.powers.growth > 0 ? 2 : 1
+          snake.grow(item.value * growthMult)
+          this.particles.burst(item.x, 0.6, item.z, item.kind === 'gem' ? 0x5ce1ff : 0xffd24a, 12)
+          if (snake.isPlayer) {
+            this.bumpCombo()
+            if (item.kind === 'gem') {
+              const gained = growthMult * comboMult
+              this.roundGems += gained
+              this.save.gems += gained
+              this.audio.play('gem')
+              this.addMission('gems', 1)
+            } else this.audio.play('eat')
+            if (navigator.vibrate) navigator.vibrate(8)
+          }
+        }
+      }
+      if (snake.isPlayer) {
+        for (const power of this.pickups.powers) {
+          if (!power.alive) continue
+          if (Math.hypot(power.x - snake.x, power.z - snake.z) < snake.radius + 0.7) {
+            power.alive = false
+            this.grantPower(power.id)
+            this.particles.burst(power.x, 0.8, power.z, POWERS[power.id].color, 16)
+          }
+        }
+        this.touchToys(snake)
+      }
+    }
+
+    for (const hunter of this.snakes) {
+      if (!hunter.alive) continue
+      for (const prey of this.snakes) {
+        if (!prey.alive || prey === hunter) continue
+        if (prey.airborne && prey.isPlayer) continue
+        if (!prey.containsPoint(hunter.x, hunter.z, -0.08)) continue
+        if (prey.isBoss) {
+          if (hunter.isPlayer && (hunter.size > prey.size || this.powers.shield > 0)) this.defeatBoss(prey)
+          continue
+        }
+        if (hunter.isBoss && prey.isPlayer && (prey.invuln > 0 || this.powers.shield > 0 || prey.airborne)) continue
+        if (hunter.size > prey.size + 0.4) this.eatSnake(hunter, prey)
+        else if (prey.size > hunter.size + 0.4 && hunter.invuln <= 0 && !(hunter.isPlayer && this.powers.shield > 0) && !hunter.airborne) {
+          this.killSnake(hunter)
+        }
+      }
+    }
+
+    if (playing && this.player && !this.player.alive) this.endRound()
+  }
+
+  private touchToys(player: Snake): void {
+    for (const pad of this.toys.pads) {
+      if (pad.cool > 0) continue
+      if (Math.hypot(pad.x - player.x, pad.z - player.z) < 1.15 && player.launchHop()) {
+        pad.cool = 0.7
+        this.audio.play('hop')
+        this.particles.burst(pad.x, 0.4, pad.z, 0x7dff6a, 10)
+        this.addMission('slime', 1)
+      }
+    }
+    for (const chest of this.toys.chests) {
+      if (!chest.alive) continue
+      if (Math.hypot(chest.x - player.x, chest.z - player.z) < player.radius + 0.85) {
+        chest.alive = false
+        chest.group.visible = false
+        this.pickups.burst(chest.x, chest.z, 12, true)
+        const ids: PowerId[] = ['speed', 'magnet', 'shield', 'growth']
+        this.grantPower(ids[Math.floor(Math.random() * ids.length)])
+        this.roundGems += 4
+        this.save.gems += 4
+        this.audio.play('chest')
+        this.particles.burst(chest.x, 0.8, chest.z, 0xffd24a, 18)
+        this.addMission('chest', 1)
+        this.showBanner('Skrzynia otwarta!', `+4 ${gemWord(4)} i moc`)
+      }
+    }
+  }
+
+  private grantPower(id: PowerId): void {
+    this.powers[id] = this.powerDuration(id)
+    if (id === 'shield' && this.player) this.player.invuln = Math.max(this.player.invuln, this.powers.shield)
+    this.audio.play('power')
+  }
+
+  private bumpCombo(): void {
+    this.combo = this.comboTimer > 0 ? this.combo + 1 : 1
+    this.comboTimer = 2.4
+    this.audio.playCombo(this.combo)
+  }
+
+  private comboMultiplier(): number {
+    if (this.combo >= 8) return 4
+    if (this.combo >= 5) return 3
+    if (this.combo >= 3) return 2
+    return 1
+  }
+
+  private addMission(kind: MissionKind, amount: number): void {
+    if (this.mode !== 'play') return
+    const mission = MISSIONS[this.missionIndex % MISSIONS.length]
+    if (mission.kind !== kind) return
+    this.missionProgress = Math.min(mission.goal, this.missionProgress + amount)
+    if (this.missionProgress >= mission.goal) {
+      this.save.gems += mission.reward
+      this.roundGems += mission.reward
+      writeSave(this.save)
+      this.audio.play('mission')
+      this.showBanner('Misja wykonana!', `+${mission.reward} ${gemWord(mission.reward)}`)
+      this.missionIndex += 1
+      this.missionProgress = 0
+    }
+  }
+
+  private updateEvents(dt: number): void {
+    if (this.player) {
+      const nextTier = evolutionIndex(this.player.size)
+      if (nextTier > this.tierIndex) {
+        this.tierIndex = nextTier
+        const tier = evolutionFor(this.player.size)
+        this.showBanner('Nowa ranga!', tier.name)
+        this.audio.play('mission')
+        this.particles.burst(this.player.x, 1, this.player.z, tier.aura, 16)
+      }
+    }
+    if (this.boss?.alive) {
+      this.bossDrop -= dt
+      if (this.bossDrop <= 0) {
+        this.bossDrop = 1.1
+        const tail = this.boss.body[this.boss.body.length - 1] ?? this.boss
+        this.pickups.spawn('gold', tail.x, tail.z, 3)
+      }
+    } else {
+      this.bossCooldown -= dt
+      if (this.bossCooldown <= 0) this.spawnBoss()
+    }
+  }
+
+  private spawnBoss(): void {
+    const boss = new Snake('Król Węży', 'dragon', false)
+    boss.isBoss = true
+    boss.personality = 'brute'
+    const size = Math.max(26, (this.player?.size ?? 12) + 8)
+    boss.spawn(ARENA - 6, 0, Math.PI, size)
+    boss.invuln = 2
+    this.scene.add(boss.group)
+    document.body.appendChild(boss.tag)
+    this.snakes.push(boss)
+    this.boss = boss
+    this.bossDrop = 0.4
+    this.audio.play('boss')
+    this.showBanner('Uwaga!', 'Król Węży nadchodzi!')
+    el('boss-banner').hidden = false
+  }
+
+  private defeatBoss(boss: Snake): void {
+    boss.alive = false
+    boss.group.visible = false
+    boss.tag.hidden = true
+    this.pickups.burst(boss.x, boss.z, 22, true)
+    this.particles.burst(boss.x, 1.2, boss.z, 0xffd24a, 28)
+    const reward = 14 * this.comboMultiplier()
+    this.save.gems += reward
+    this.roundGems += reward
+    this.player?.grow(10)
+    writeSave(this.save)
+    this.audio.play('mission')
+    this.showBanner('Król Węży pokonany!', `+${reward} ${gemWord(reward)}`)
+    el('boss-banner').hidden = true
+    this.boss = null
+    this.bossCooldown = 26
+    if (navigator.vibrate) navigator.vibrate([12, 40, 18])
+  }
+
+  private eatSnake(hunter: Snake, prey: Snake): void {
+    prey.alive = false
+    prey.group.visible = false
+    prey.tag.hidden = true
+    const gain = Math.max(3, Math.floor(prey.size * 0.45))
+    const mult = hunter.isPlayer && this.powers.growth > 0 ? 2 : 1
+    hunter.grow(gain * mult)
+    this.pickups.burst(prey.x, prey.z, Math.min(16, 6 + Math.floor(prey.size / 3)), true)
+    this.particles.burst(prey.x, 0.8, prey.z, skinById(prey.skin).body, 26)
+    if (hunter.isPlayer) {
+      this.bumpCombo()
+      hunter.grow(this.comboMultiplier())
+      this.audio.play('chomp')
+      this.addMission('eatSmall', 1)
+      if (navigator.vibrate) navigator.vibrate([10, 30, 12])
+    }
+    if (!prey.isPlayer && !prey.isBoss) {
+      window.setTimeout(() => {
+        if (this.mode === 'home' || this.mode === 'play') this.respawnAi(prey)
+      }, 1800)
+    }
+  }
+
+  private killSnake(snake: Snake): void {
+    if (!snake.alive) return
+    snake.alive = false
+    snake.group.visible = false
+    snake.tag.hidden = true
+    this.pickups.burst(snake.x, snake.z, 10, true)
+    this.particles.burst(snake.x, 0.8, snake.z, 0xff8fb8, 16)
+    if (snake.isPlayer) this.audio.play('hurt')
+    else if (!snake.isBoss) {
+      window.setTimeout(() => {
+        if (this.mode === 'home' || this.mode === 'play') this.respawnAi(snake)
+      }, 1800)
+    }
+  }
+
+  private respawnAi(snake: Snake): void {
+    if (snake.alive) return
+    const a = Math.random() * Math.PI * 2
+    const r = 10 + Math.random() * 12
+    snake.spawn(Math.cos(a) * r, Math.sin(a) * r, a, 6 + Math.random() * 8)
+  }
+
+  private endRound(): void {
+    const size = Math.floor(this.player?.size ?? 0)
+    if (size > this.save.best) this.save.best = size
+    writeSave(this.save)
+    el('over-size').textContent = String(size)
+    el('over-gems').textContent = String(this.roundGems)
+    el('over-title').textContent = size >= this.save.best ? 'Nowy rekord!' : 'Prawie!'
+    el('boss-banner').hidden = true
+    this.setMode('over')
+    this.syncHome()
+  }
+
+  private rankSnakes(): void {
+    const living = this.snakes.filter((snake) => snake.alive).sort((a, b) => b.size - a.size)
+    living.forEach((snake, index) => {
+      snake.rank = index + 1
+    })
+  }
+
+  private showBanner(title: string, detail: string): void {
+    const banner = el('reward-banner')
+    banner.hidden = false
+    banner.innerHTML = `<strong>${title}</strong><span>${detail}</span>`
+    this.bannerTimer = 2.2
+  }
+
+  private updateCamera(dt: number, playing: boolean): void {
+    if (playing && this.player?.alive) {
+      let yawDiff = this.player.heading - this.camYaw
+      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2
+      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2
+      this.camYaw += yawDiff * Math.min(1, dt * 5.2)
+      const dist = 9.5
+      const height = 8.2 + this.player.hopY * 0.45
+      const tx = this.player.x - Math.sin(this.camYaw) * dist
+      const tz = this.player.z - Math.cos(this.camYaw) * dist
+      const follow = Math.min(1, dt * 6.2)
+      this.camera.position.x += (tx - this.camera.position.x) * follow
+      this.camera.position.y += (height - this.camera.position.y) * follow
+      this.camera.position.z += (tz - this.camera.position.z) * follow
+      this.camera.lookAt(this.player.x + Math.sin(this.camYaw) * 3, 0.6 + this.player.hopY, this.player.z + Math.cos(this.camYaw) * 3)
+    } else {
+      const yaw = this.attract * 0.12
+      this.camYaw = yaw
+      this.camera.position.set(Math.sin(yaw) * 22, 14, Math.cos(yaw) * 22)
+      this.camera.lookAt(0, 0.5, 0)
+    }
+  }
+
+  private updateHud(): void {
+    if (this.mode !== 'play' && this.mode !== 'pause') return
+    const size = Math.floor(this.player?.size ?? 0)
+    el('hud-size').textContent = String(size)
+    el('hud-gems').textContent = String(this.save.gems)
+    el('hud-best').textContent = String(Math.max(this.save.best, size))
+    el('tier-pill').textContent = evolutionFor(this.player?.size ?? 0).name
+    el<HTMLButtonElement>('boost-btn').style.setProperty('--energy', this.energy.toFixed(3))
+    const active = (Object.keys(this.powers) as PowerId[]).find((id) => this.powers[id] > 0)
+    const pill = el('power-pill')
+    if (active) {
+      pill.hidden = false
+      pill.textContent = `${POWERS[active].name} ${Math.ceil(this.powers[active])} s`
+    } else pill.hidden = true
+    const combo = el('combo')
+    const mult = this.comboMultiplier()
+    if (mult > 1) {
+      combo.hidden = false
+      combo.textContent = `Seria x${mult}!`
+    } else combo.hidden = true
+    const mission = MISSIONS[this.missionIndex % MISSIONS.length]
+    el('mission-text').textContent = mission.text
+    el('mission-progress').textContent = `${this.missionProgress}/${mission.goal}`
+    el('mission-fill').style.width = `${(this.missionProgress / mission.goal) * 100}%`
+    el('boss-banner').hidden = !(this.boss?.alive)
+    const board = el('leaderboard')
+    const top = this.snakes.filter((snake) => snake.alive).sort((a, b) => b.size - a.size).slice(0, 5)
+    board.innerHTML = top.map((snake) => `<li>${snake.isPlayer ? 'Ty' : snake.name} · ${Math.floor(snake.size)}</li>`).join('')
+  }
+
+  private updateTags(): void {
+    const playerSize = this.player?.size ?? 0
+    for (const snake of this.snakes) {
+      if (!snake.alive || snake.tag.hidden) {
+        snake.tag.style.display = 'none'
+        continue
+      }
+      const screen = this.project(snake.x, 1.7 + snake.hopY, snake.z)
+      if (!screen) {
+        snake.tag.style.display = 'none'
+        continue
+      }
+      snake.tag.style.display = 'block'
+      snake.tag.style.left = `${screen.x}px`
+      snake.tag.style.top = `${screen.y}px`
+      snake.tag.textContent = snake.isBoss ? `👑 ${Math.floor(snake.size)}` : String(Math.floor(snake.size))
+      snake.tag.className = 'snake-tag'
+      if (snake.isPlayer) snake.tag.classList.add('you')
+      else if (snake.isBoss) snake.tag.classList.add('boss')
+      else if (this.player && snake.size + 0.4 < playerSize) snake.tag.classList.add('smaller')
+      else if (this.player && snake.size > playerSize + 0.4) snake.tag.classList.add('bigger')
+    }
+  }
+
+  private project(x: number, y: number, z: number): { x: number; y: number } | null {
+    _proj.set(x, y, z).project(this.camera)
+    if (_proj.z > 1) return null
+    return {
+      x: (_proj.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-_proj.y * 0.5 + 0.5) * window.innerHeight,
+    }
+  }
+}

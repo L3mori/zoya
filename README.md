@@ -1,2 +1,30 @@
-# zoya
-Zoya — 3D voxel snake-arena PWA game in Polish for iPhone Safari
+# Zoya
+
+Zoya to darmowa, przyjazna dzieciom arena węża z klocków 3D. Bez logowania, bez reklam i bez konta.
+
+Graj online: [https://l3mori.github.io/zoya/](https://l3mori.github.io/zoya/)
+
+W grze zbierasz klejnoty, zjadasz mniejsze węże, wykonujesz misje, otwierasz skrzynie skarbów i uciekasz przed Królem Węży. Są trzy światy, skórki, moce oraz darmowy sklep ulepszeń. Postęp zapisuje się w przeglądarce.
+
+Na iPhonie możesz dodać Zoyę do ekranu początkowego i grać także offline.
+
+## Sterowanie
+
+- Telefon: lewy kciuk steruje wężem, prawy przycisk PĘDŹ przyspiesza.
+- Komputer: WASD albo strzałki, spacja do przyspieszenia, myszka do skręcania.
+
+## Uruchomienie
+
+```bash
+npm install
+npm run dev
+```
+
+## Budowanie
+
+```bash
+npm run build
+npm run preview
+```
+
+Gotowa strona trafia do `dist/` ze ścieżkami względnymi. Workflow `.github/workflows/deploy-pages.yml` buduje grę i publikuje ją na GitHub Pages po wypchnięciu na `main`.
