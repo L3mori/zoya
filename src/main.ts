@@ -9,7 +9,7 @@ document.addEventListener(
   'touchmove',
   (event) => {
     const target = event.target as HTMLElement | null
-    if (target?.closest('.home-card, .modal')) return
+    if (target?.closest('.home-screen, .modal')) return
     event.preventDefault()
   },
   { passive: false },

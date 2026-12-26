@@ -15,10 +15,11 @@ export const BIOMES: {
   id: BiomeId
   name: string
   blurb: string
+  icon: string
 }[] = [
-  { id: 'meadow', name: 'Słoneczna Łąka', blurb: 'Trawa, dęby i stokrotki' },
-  { id: 'snow', name: 'Śnieżna Wioska', blurb: 'Śnieg, świerki i latarenki' },
-  { id: 'candy', name: 'Kraina Słodyczy', blurb: 'Pastele i lizaki' },
+  { id: 'meadow', name: 'Słoneczna Łąka', blurb: 'Trawa, dęby i stokrotki', icon: '🌿' },
+  { id: 'candy', name: 'Kraina Słodyczy', blurb: 'Pastele i lizaki', icon: '🍬' },
+  { id: 'snow', name: 'Śnieżna Wioska', blurb: 'Śnieg, świerki i latarenki', icon: '❄️' },
 ]
 
 export const SKINS: {
@@ -37,11 +38,11 @@ export const SKINS: {
   { id: 'bunny', name: 'Jagodowy Króliczek', cost: 60, body: 0xc77dff, head: 0xa855f7, accent: 0xffd6f5 },
 ]
 
-export const POWERS: Record<PowerId, { name: string; color: number; duration: number }> = {
-  speed: { name: 'Przyspieszenie', color: 0x4fc3f7, duration: 7 },
-  magnet: { name: 'Magnes', color: 0xff8a3d, duration: 8 },
-  shield: { name: 'Gwiezdna Tarcza', color: 0xffe066, duration: 8 },
-  growth: { name: 'Podwójny wzrost', color: 0xc77dff, duration: 9 },
+export const POWERS: Record<PowerId, { name: string; color: number; duration: number; icon: string }> = {
+  speed: { name: 'Przyspieszenie', color: 0x4fc3f7, duration: 7, icon: '⚡' },
+  magnet: { name: 'Magnes', color: 0xff8a3d, duration: 8, icon: '🧲' },
+  shield: { name: 'Gwiezdna Tarcza', color: 0xffe066, duration: 8, icon: '🛡️' },
+  growth: { name: 'Podwójny wzrost', color: 0xc77dff, duration: 9, icon: '✨' },
 }
 
 export const AI_NAMES = [
@@ -49,15 +50,6 @@ export const AI_NAMES = [
   'Nutka', 'Brzoskwinka', 'Jagódka', 'Bąbelek', 'Klonik', 'Zygzak',
   'Kropeczka', 'Kamyk',
 ]
-
-export function gemWord(count: number): string {
-  const abs = Math.abs(Math.floor(count))
-  const mod10 = abs % 10
-  const mod100 = abs % 100
-  if (abs === 1) return 'klejnot'
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'klejnoty'
-  return 'klejnotów'
-}
 
 export const AI_SKINS: SkinId[] = ['axolotl', 'bee', 'rainbow', 'dragon', 'emerald', 'bunny']
 
@@ -71,25 +63,25 @@ export function biomeById(id: BiomeId) {
 
 export const UPGRADE_COSTS = [6, 10, 16, 24, 34]
 
-export const UPGRADES: { id: UpgradeId; name: string; blurb: string }[] = [
-  { id: 'start', name: 'Rozmiar startowy', blurb: 'Zaczynasz z większym wężem' },
-  { id: 'boost', name: 'Energia turbo', blurb: 'Pędź dłużej i szybciej łap oddech' },
-  { id: 'magnet', name: 'Zasięg magnesu', blurb: 'Klejnoty przylatują z dalsza' },
-  { id: 'shield', name: 'Czas tarczy', blurb: 'Moce i tarcza trwają dłużej' },
+export const UPGRADES: { id: UpgradeId; name: string; blurb: string; icon: string }[] = [
+  { id: 'start', name: 'Rozmiar startowy', blurb: 'Zaczynasz z większym wężem', icon: '🐍+' },
+  { id: 'boost', name: 'Energia turbo', blurb: 'Pędź dłużej i szybciej łap oddech', icon: '⚡' },
+  { id: 'magnet', name: 'Zasięg magnesu', blurb: 'Klejnoty przylatują z dalsza', icon: '🧲' },
+  { id: 'shield', name: 'Czas tarczy', blurb: 'Moce i tarcza trwają dłużej', icon: '✨' },
 ]
 
 export const EVOLUTIONS = [
-  { min: 0, name: 'Mały Wąż', aura: 0xffd0e4 },
-  { min: 18, name: 'Zwinny Łowca', aura: 0x7dce4a },
-  { min: 30, name: 'Kryształowy Smok', aura: 0x5ce1ff },
-  { min: 45, name: 'Król Areny', aura: 0xffd24a },
+  { min: 0, name: 'Mały Wąż', aura: 0xffd0e4, icon: '🐍' },
+  { min: 18, name: 'Zwinny Łowca', aura: 0x7dce4a, icon: '⚡' },
+  { min: 30, name: 'Kryształowy Smok', aura: 0x5ce1ff, icon: '💎' },
+  { min: 45, name: 'Król Areny', aura: 0xffd24a, icon: '👑' },
 ]
 
-export const MISSIONS: { kind: MissionKind; goal: number; text: string; reward: number }[] = [
-  { kind: 'eatSmall', goal: 3, text: 'Zjedz 3 mniejsze węże', reward: 6 },
-  { kind: 'gems', goal: 15, text: 'Zbierz 15 diamentów', reward: 8 },
-  { kind: 'slime', goal: 3, text: 'Podskocz 3 razy na bloku szlamu', reward: 5 },
-  { kind: 'chest', goal: 1, text: 'Otwórz skrzynię skarbów', reward: 7 },
+export const MISSIONS: { kind: MissionKind; goal: number; text: string; reward: number; icon: string }[] = [
+  { kind: 'eatSmall', goal: 3, text: 'Zjedz 3 mniejsze węże', reward: 6, icon: '🐍' },
+  { kind: 'gems', goal: 15, text: 'Zbierz 15 diamentów', reward: 8, icon: '💎' },
+  { kind: 'slime', goal: 3, text: 'Podskocz 3 razy na bloku szlamu', reward: 5, icon: '🟢' },
+  { kind: 'chest', goal: 1, text: 'Otwórz skrzynię skarbów', reward: 7, icon: '🎁' },
 ]
 
 export function evolutionFor(size: number) {

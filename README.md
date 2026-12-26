@@ -10,8 +10,8 @@ Na iPhonie możesz dodać Zoyę do ekranu początkowego i grać także offline.
 
 ## Sterowanie
 
-- Telefon: lewy kciuk steruje wężem, prawy przycisk PĘDŹ przyspiesza.
-- Komputer: WASD albo strzałki, spacja do przyspieszenia, myszka do skręcania.
+- Telefon: połóż palec na arenie — wąż płynie prosto pod palec. Przycisk ⚡ przyspiesza.
+- Komputer: ruszaj myszką, żeby wskazać cel, WASD albo strzałki, spacja do przyspieszenia.
 
 ## Uruchomienie
 
