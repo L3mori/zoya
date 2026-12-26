@@ -27,95 +27,74 @@
     <div id="app">
       <canvas id="view" aria-label="Kolorowa arena Zoi"></canvas>
 
-      <div id="home" class="overlay">
-        <div class="home-card">
-          <p class="eyebrow">Za darmo · Bez logowania · Bez reklam</p>
-          <h1>Zoya</h1>
-          <p class="tagline">Pełzaj, chrumkaj i rośnij w świecie z klocków!</p>
-
-          <div class="stat-row">
-            <div class="stat"><span>Najlepszy wynik</span><strong id="home-best">0</strong></div>
-            <div class="stat"><span>Klejnoty</span><strong id="home-gems">0</strong></div>
-          </div>
-
-          <h2>Światy</h2>
-          <div id="biome-row" class="choice-row"></div>
-
-          <h2>Skórki</h2>
-          <div id="skin-grid" class="skin-grid"></div>
-
-          <button id="play-btn" class="play-btn" type="button">Graj!</button>
-          <button id="shop-btn" class="ghost-btn" type="button">Sklep ulepszeń</button>
-          <p id="ios-tip" class="ios-tip" hidden>Wskazówka: stuknij Udostępnij, a potem Dodaj do ekranu początkowego</p>
+      <div id="home" class="overlay home-screen">
+        <div class="home-top">
+          <button id="home-mute" class="icon-btn" type="button" aria-label="Dźwięk">🔊</button>
+          <div class="icon-pill">💎 <strong id="home-gems">0</strong></div>
         </div>
+        <h1>ZOYA</h1>
+        <div class="icon-pill best-pill">👑 <strong id="home-best">0</strong></div>
+        <div id="biome-row" class="biome-row"></div>
+        <div id="skin-grid" class="skin-grid"></div>
+        <button id="play-btn" class="play-btn" type="button" aria-label="Graj">▶️ GRAJ</button>
+        <button id="shop-btn" class="icon-btn shop-launch" type="button" aria-label="Ulepszenia">🛍️</button>
       </div>
 
       <div id="hud" hidden>
         <div class="hud-top">
           <div class="hud-pills">
-            <div class="pill"><span>Rozmiar</span><strong id="hud-size">10</strong></div>
-            <div class="pill"><span>Klejnoty</span><strong id="hud-gems">0</strong></div>
-            <div class="pill"><span>Najlepszy</span><strong id="hud-best">0</strong></div>
+            <div class="icon-pill">🐍 <strong id="hud-size">10</strong></div>
+            <div class="icon-pill">💎 <strong id="hud-gems">0</strong></div>
+            <div id="tier-pill" class="icon-pill">🐍</div>
           </div>
           <div class="hud-actions">
-            <button id="mute-btn" class="icon-btn" type="button" aria-label="Wycisz">🔊</button>
-            <button id="pause-btn" class="icon-btn" type="button" aria-label="Pauza">❚❚</button>
+            <button id="mute-btn" class="icon-btn" type="button" aria-label="Dźwięk">🔊</button>
+            <button id="home-btn" class="icon-btn" type="button" aria-label="Dom">🏠</button>
           </div>
         </div>
-        <div id="tier-pill" class="tier-pill">Mały Wąż</div>
         <div id="mission" class="mission">
-          <p id="mission-text">Zjedz 3 mniejsze węże</p>
+          <span id="mission-icon">💎</span>
+          <strong id="mission-progress">0/3</strong>
           <div class="mission-bar"><span id="mission-fill"></span></div>
-          <small id="mission-progress">0/3</small>
         </div>
-        <div id="boss-banner" class="boss-banner" hidden>Król Węży na arenie!</div>
-        <div id="reward-banner" class="reward-banner" hidden></div>
+        <div id="boss-banner" class="boss-banner" hidden>👑</div>
         <div id="power-pill" class="power-pill" hidden></div>
-        <div class="leaderboard-wrap">
-          <p class="leaderboard-title">Najlepsi</p>
-          <ol id="leaderboard" class="leaderboard"></ol>
-        </div>
         <div id="combo" class="combo" hidden></div>
       </div>
 
-      <div id="joystick" class="joystick" hidden>
-        <div class="joy-base"></div>
-        <div class="joy-knob"></div>
-      </div>
+      <div id="float-layer" aria-hidden="true"></div>
 
       <button id="boost-btn" class="boost-btn" type="button" hidden aria-label="Przyspieszenie">
         <span class="boost-ring"></span>
-        <span class="boost-label">PĘDŹ</span>
+        <span class="boost-label">⚡</span>
       </button>
 
       <div id="shop-screen" class="overlay dim" hidden>
-        <div class="modal">
-          <h2>Sklep ulepszeń</h2>
-          <p>Wydawaj klejnoty na mocniejszy start. Wszystko za darmo!</p>
-          <div class="stat"><span>Klejnoty</span><strong id="shop-gems">0</strong></div>
-          <div id="shop-list" class="shop-list"></div>
-          <button id="shop-close" class="play-btn" type="button">Wróć</button>
+        <div class="modal shop-modal">
+          <div class="shop-head">
+            <div class="icon-pill">💎 <strong id="shop-gems">0</strong></div>
+            <button id="shop-close" class="icon-btn" type="button" aria-label="Wróć">🏠</button>
+          </div>
+          <div id="shop-list" class="shop-grid"></div>
         </div>
       </div>
 
       <div id="pause-screen" class="overlay dim" hidden>
-        <div class="modal">
-          <h2>Pauza</h2>
-          <button id="resume-btn" class="play-btn" type="button">Graj dalej</button>
-          <button id="home-btn" class="ghost-btn" type="button">Menu</button>
+        <div class="modal pause-modal">
+          <button id="resume-btn" class="play-btn huge-play" type="button" aria-label="Graj">▶️</button>
+          <button id="pause-home-btn" class="icon-btn" type="button" aria-label="Dom">🏠</button>
         </div>
       </div>
 
       <div id="over-screen" class="overlay dim" hidden>
-        <div class="modal">
-          <h2 id="over-title">Prawie!</h2>
-          <p id="over-copy">Większy wąż Cię złapał. I tak błyszczysz!</p>
-          <div class="stat-row">
-            <div class="stat"><span>Rozmiar</span><strong id="over-size">0</strong></div>
-            <div class="stat"><span>Klejnoty</span><strong id="over-gems">0</strong></div>
+        <div class="modal over-modal">
+          <div class="over-stats">
+            <div class="icon-pill">🐍 <strong id="over-size">0</strong></div>
+            <div class="icon-pill">💎 <strong id="over-gems">0</strong></div>
+            <div class="icon-pill">👑 <strong id="over-best">0</strong></div>
           </div>
-          <button id="again-btn" class="play-btn" type="button">Zagraj ponownie</button>
-          <button id="over-home-btn" class="ghost-btn" type="button">Menu</button>
+          <button id="again-btn" class="play-btn huge-play" type="button" aria-label="Jeszcze raz">▶️</button>
+          <button id="over-home-btn" class="icon-btn" type="button" aria-label="Dom">🏠</button>
         </div>
       </div>
     </div>

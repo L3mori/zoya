@@ -13,7 +13,6 @@ import {
   UPGRADES,
   evolutionFor,
   evolutionIndex,
-  gemWord,
   skinById,
   type AiPersonality,
   type BiomeId,
@@ -28,6 +27,7 @@ import { Input } from './input'
 import { Particles } from './particles'
 import { PickupField } from './pickups'
 import { Snake } from './snake'
+import { SteerGuide } from './steer'
 import { loadSave, writeSave, type SaveData } from './storage'
 import { buildWorld, disposeWorld, type WorldHandle } from './world'
 
@@ -35,11 +35,16 @@ type Mode = 'home' | 'play' | 'pause' | 'over'
 
 const _proj = new THREE.Vector3()
 const PERSONALITIES: AiPersonality[] = ['timid', 'hunter', 'brute', 'hunter', 'timid', 'brute']
+const STEER_DEADZONE = 1.45
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id)
   if (!node) throw new Error(`Missing #${id}`)
   return node as T
+}
+
+function hex(color: number): string {
+  return `#${color.toString(16).padStart(6, '0')}`
 }
 
 export class Game {
@@ -54,6 +59,7 @@ export class Game {
   private pickups = new PickupField()
   private toys = new ArenaToys()
   private particles = new Particles()
+  private guide = new SteerGuide()
   private snakes: Snake[] = []
   private player: Snake | null = null
   private boss: Snake | null = null
@@ -71,9 +77,13 @@ export class Game {
   private missionIndex = 0
   private missionProgress = 0
   private tierIndex = 0
-  private bannerTimer = 0
   private hemi: THREE.HemisphereLight
   private sun: THREE.DirectionalLight
+  private raycaster = new THREE.Raycaster()
+  private ndc = new THREE.Vector2()
+  private ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+  private hit = new THREE.Vector3()
+  private lastComboShown = 1
 
   constructor() {
     this.canvas = el<HTMLCanvasElement>('view')
@@ -88,13 +98,8 @@ export class Game {
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x88aa66, 1.05)
     this.sun = new THREE.DirectionalLight(0xfff4d6, 1.15)
     this.sun.position.set(12, 22, 8)
-    this.scene.add(this.hemi, this.sun, this.pickups.group, this.toys.group, this.particles.mesh)
-    this.input = new Input(
-      this.canvas,
-      el('joystick'),
-      el('joystick').querySelector('.joy-knob') as HTMLElement,
-      el<HTMLButtonElement>('boost-btn'),
-    )
+    this.scene.add(this.hemi, this.sun, this.pickups.group, this.toys.group, this.particles.mesh, this.guide.group)
+    this.input = new Input(this.canvas, el<HTMLButtonElement>('boost-btn'))
     this.input.onBoostStart = () => {
       this.audio.play('boost')
       if (navigator.vibrate) navigator.vibrate(12)
@@ -124,9 +129,9 @@ export class Game {
       this.audio.play('click')
       this.startRound()
     })
-    el('pause-btn').addEventListener('click', () => this.setMode('pause'))
     el('resume-btn').addEventListener('click', () => this.setMode('play'))
     el('home-btn').addEventListener('click', () => this.goHome())
+    el('pause-home-btn').addEventListener('click', () => this.goHome())
     el('over-home-btn').addEventListener('click', () => this.goHome())
     el('shop-btn').addEventListener('click', () => {
       this.audio.play('click')
@@ -138,20 +143,23 @@ export class Game {
       el('shop-screen').hidden = true
       this.syncHome()
     })
-    el('mute-btn').addEventListener('click', () => {
+    const toggleMute = () => {
       this.save.muted = !this.save.muted
       this.audio.setMuted(this.save.muted)
       writeSave(this.save)
       this.syncMute()
-    })
+    }
+    el('mute-btn').addEventListener('click', toggleMute)
+    el('home-mute').addEventListener('click', toggleMute)
 
     const biomeRow = el('biome-row')
     for (const biome of BIOMES) {
       const btn = document.createElement('button')
       btn.type = 'button'
-      btn.className = 'choice'
+      btn.className = `biome-tile ${biome.id}`
       btn.dataset.biome = biome.id
-      btn.innerHTML = `<strong>${biome.name}</strong><small>${biome.blurb}</small>`
+      btn.textContent = biome.icon
+      btn.setAttribute('aria-label', biome.name)
       btn.addEventListener('click', () => {
         this.audio.play('click')
         this.save.biome = biome.id
@@ -168,15 +176,11 @@ export class Game {
       btn.type = 'button'
       btn.className = 'skin'
       btn.dataset.skin = skin.id
+      btn.setAttribute('aria-label', skin.name)
       btn.addEventListener('click', () => this.chooseSkin(skin.id))
       skinGrid.appendChild(btn)
     }
 
-    const tip = el('ios-tip')
-    const nav = navigator as Navigator & { standalone?: boolean }
-    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-    const standalone = window.matchMedia('(display-mode: standalone)').matches || Boolean(nav.standalone)
-    tip.hidden = !(ios && !standalone)
     this.syncMute()
   }
 
@@ -206,17 +210,23 @@ export class Game {
       const level = this.save.upgrades[upgrade.id]
       const maxed = level >= 5
       const cost = maxed ? 0 : UPGRADE_COSTS[level]
-      const row = document.createElement('div')
-      row.className = 'shop-row'
-      row.innerHTML = `<div><strong>${upgrade.name}</strong><small>${upgrade.blurb}</small><span class="pips">${'●'.repeat(level)}${'○'.repeat(5 - level)}</span></div>`
+      const affordable = !maxed && this.save.gems >= cost
+      const card = document.createElement('div')
+      card.className = 'shop-card'
+      const icon = document.createElement('div')
+      icon.className = 'shop-icon'
+      icon.textContent = upgrade.icon
+      const pips = document.createElement('div')
+      pips.className = 'pips'
+      pips.textContent = `${'●'.repeat(level)}${'○'.repeat(5 - level)}`
       const btn = document.createElement('button')
       btn.type = 'button'
-      btn.className = 'shop-buy'
-      btn.textContent = maxed ? 'Najwyższy' : `${cost} ${gemWord(cost)}`
+      btn.className = `price-pill${affordable ? ' ready' : ''}`
+      btn.textContent = maxed ? '👑' : `💎 ${cost}`
       btn.disabled = maxed || this.save.gems < cost
       btn.addEventListener('click', () => this.buyUpgrade(upgrade.id))
-      row.appendChild(btn)
-      list.appendChild(row)
+      card.append(icon, pips, btn)
+      list.appendChild(card)
     }
   }
 
@@ -274,6 +284,7 @@ export class Game {
     this.roundGems = 0
     this.combo = 0
     this.comboTimer = 0
+    this.lastComboShown = 1
     this.energy = 1
     this.bossCooldown = 16
     this.bossDrop = 0
@@ -290,7 +301,7 @@ export class Game {
     for (let i = 0; i < AI_COUNT; i++) this.snakes.push(this.makeAi(i))
     this.boss = null
     this.setMode('play')
-    this.showBanner('Nowa misja!', MISSIONS[0].text)
+    this.floatBadge('✨')
   }
 
   private goHome(): void {
@@ -314,14 +325,15 @@ export class Game {
     el('pause-screen').hidden = mode !== 'pause'
     el('over-screen').hidden = mode !== 'over'
     if (mode !== 'home') el('shop-screen').hidden = true
-    if (mode !== 'play') el('joystick').hidden = true
+    this.input.setEnabled(mode === 'play')
+    if (mode !== 'play') this.guide.hide()
     for (const snake of this.snakes) snake.tag.hidden = mode === 'home' || mode === 'over'
   }
 
   private syncHome(): void {
     el('home-best').textContent = String(this.save.best)
     el('home-gems').textContent = String(this.save.gems)
-    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#biome-row .choice'))) {
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#biome-row .biome-tile'))) {
       btn.classList.toggle('selected', btn.dataset.biome === this.save.biome)
     }
     for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#skin-grid .skin'))) {
@@ -330,14 +342,17 @@ export class Game {
       const locked = !this.save.unlocked.includes(id)
       btn.classList.toggle('selected', this.save.skin === id)
       btn.classList.toggle('locked', locked)
-      btn.innerHTML = `<strong>${skin.name}</strong><small>${locked ? `${skin.cost} ${gemWord(skin.cost)}` : 'Gotowa'}</small>`
+      btn.style.background = `radial-gradient(circle at 35% 30%, ${hex(skin.accent)}, ${hex(skin.body)} 46%, ${hex(skin.head)})`
+      btn.innerHTML = locked ? `<span class="lock-cost">💎 ${skin.cost}</span>` : ''
     }
   }
 
   private syncMute(): void {
-    const mute = el('mute-btn')
-    mute.textContent = this.save.muted ? '🔇' : '🔊'
-    mute.setAttribute('aria-label', this.save.muted ? 'Włącz dźwięk' : 'Wycisz')
+    const icon = this.save.muted ? '🔇' : '🔊'
+    el('mute-btn').textContent = icon
+    el('home-mute').textContent = icon
+    el('mute-btn').setAttribute('aria-label', this.save.muted ? 'Włącz dźwięk' : 'Wycisz')
+    el('home-mute').setAttribute('aria-label', this.save.muted ? 'Włącz dźwięk' : 'Wycisz')
   }
 
   private resize(): void {
@@ -376,8 +391,7 @@ export class Game {
       this.rankSnakes()
       if (playing) this.updateEvents(dt)
     }
-    this.bannerTimer = Math.max(0, this.bannerTimer - dt)
-    if (this.bannerTimer === 0) el('reward-banner').hidden = true
+    this.updateSteerGuide(playing)
     this.updateCamera(dt, playing)
     this.updateHud()
     this.updateTags()
@@ -393,9 +407,40 @@ export class Game {
     return POWERS[id].duration * (1 + this.save.upgrades.shield * 0.12)
   }
 
+  private pointerToGround(clientX: number, clientY: number): { x: number; z: number } | null {
+    const w = window.innerWidth
+    const h = window.innerHeight
+    this.ndc.set((clientX / w) * 2 - 1, -(clientY / h) * 2 + 1)
+    this.raycaster.setFromCamera(this.ndc, this.camera)
+    const hit = this.raycaster.ray.intersectPlane(this.ground, this.hit)
+    if (!hit) return null
+    const limit = ARENA - 0.6
+    return {
+      x: Math.max(-limit, Math.min(limit, hit.x)),
+      z: Math.max(-limit, Math.min(limit, hit.z)),
+    }
+  }
+
+  private fingerTarget(): { x: number; z: number } | null {
+    if (!this.input.steering) return null
+    return this.pointerToGround(this.input.pointerX, this.input.pointerY)
+  }
+
+  private updateSteerGuide(playing: boolean): void {
+    if (!playing || !this.player?.alive) {
+      this.guide.hide()
+      return
+    }
+    const target = this.fingerTarget()
+    if (!target) {
+      this.guide.hide()
+      return
+    }
+    this.guide.show(this.player.x, 0.7 + this.player.hopY, this.player.z, target.x, target.z)
+  }
+
   private stepSnakes(dt: number, playing: boolean): void {
-    const playerScreen = this.player ? this.project(this.player.x, 1 + this.player.hopY, this.player.z) : null
-    this.input.sample(playerScreen)
+    this.input.sample()
     if (this.player) {
       const tier = evolutionIndex(this.player.size)
       this.player.chompBonus = tier * 0.12
@@ -404,8 +449,14 @@ export class Game {
     for (const snake of this.snakes) {
       if (!snake.alive) continue
       if (snake.isPlayer && playing) {
-        const offset = this.input.desiredOffset()
-        if (offset !== null) snake.turnToward(this.camYaw + offset, dt, 4.2)
+        const target = this.fingerTarget()
+        if (target) {
+          const dx = target.x - snake.x
+          const dz = target.z - snake.z
+          if (Math.hypot(dx, dz) >= STEER_DEADZONE) snake.turnToward(Math.atan2(dx, dz), dt, 7.4)
+        } else if (this.input.keyAngle !== null) {
+          snake.turnToward(this.camYaw + this.input.keyAngle, dt, 4.2)
+        }
         const drain = 0.38 - this.save.upgrades.boost * 0.04
         const regen = 0.22 + this.save.upgrades.boost * 0.035
         const wantBoost = this.input.boosting && this.energy > 0.05
@@ -425,7 +476,10 @@ export class Game {
         this.powers[key] = Math.max(0, this.powers[key] - dt)
       }
       this.comboTimer = Math.max(0, this.comboTimer - dt)
-      if (this.comboTimer === 0) this.combo = 0
+      if (this.comboTimer === 0) {
+        this.combo = 0
+        this.lastComboShown = 1
+      }
     }
   }
 
@@ -516,6 +570,7 @@ export class Game {
               this.save.gems += gained
               this.audio.play('gem')
               this.addMission('gems', 1)
+              this.floatBadge(`+${gained}`, item.x, item.z)
             } else this.audio.play('eat')
             if (navigator.vibrate) navigator.vibrate(8)
           }
@@ -528,6 +583,7 @@ export class Game {
             power.alive = false
             this.grantPower(power.id)
             this.particles.burst(power.x, 0.8, power.z, POWERS[power.id].color, 16)
+            this.floatBadge(POWERS[power.id].icon, power.x, power.z)
           }
         }
         this.touchToys(snake)
@@ -578,7 +634,8 @@ export class Game {
         this.audio.play('chest')
         this.particles.burst(chest.x, 0.8, chest.z, 0xffd24a, 18)
         this.addMission('chest', 1)
-        this.showBanner('Skrzynia otwarta!', `+4 ${gemWord(4)} i moc`)
+        this.floatBadge('✨', chest.x, chest.z)
+        this.floatBadge('+4', chest.x, chest.z)
       }
     }
   }
@@ -593,6 +650,11 @@ export class Game {
     this.combo = this.comboTimer > 0 ? this.combo + 1 : 1
     this.comboTimer = 2.4
     this.audio.playCombo(this.combo)
+    const mult = this.comboMultiplier()
+    if (mult > this.lastComboShown) {
+      this.lastComboShown = mult
+      this.floatBadge(`x${mult}`)
+    }
   }
 
   private comboMultiplier(): number {
@@ -612,7 +674,9 @@ export class Game {
       this.roundGems += mission.reward
       writeSave(this.save)
       this.audio.play('mission')
-      this.showBanner('Misja wykonana!', `+${mission.reward} ${gemWord(mission.reward)}`)
+      this.floatBadge('✨')
+      this.floatBadge(`+${mission.reward}`)
+      if (this.player) this.particles.burst(this.player.x, 1, this.player.z, 0xffe066, 18)
       this.missionIndex += 1
       this.missionProgress = 0
     }
@@ -624,9 +688,9 @@ export class Game {
       if (nextTier > this.tierIndex) {
         this.tierIndex = nextTier
         const tier = evolutionFor(this.player.size)
-        this.showBanner('Nowa ranga!', tier.name)
         this.audio.play('mission')
         this.particles.burst(this.player.x, 1, this.player.z, tier.aura, 16)
+        this.floatBadge(tier.icon)
       }
     }
     if (this.boss?.alive) {
@@ -655,7 +719,7 @@ export class Game {
     this.boss = boss
     this.bossDrop = 0.4
     this.audio.play('boss')
-    this.showBanner('Uwaga!', 'Król Węży nadchodzi!')
+    this.floatBadge('👑')
     el('boss-banner').hidden = false
   }
 
@@ -671,7 +735,8 @@ export class Game {
     this.player?.grow(10)
     writeSave(this.save)
     this.audio.play('mission')
-    this.showBanner('Król Węży pokonany!', `+${reward} ${gemWord(reward)}`)
+    this.floatBadge('👑', boss.x, boss.z)
+    this.floatBadge(`+${reward}`, boss.x, boss.z)
     el('boss-banner').hidden = true
     this.boss = null
     this.bossCooldown = 26
@@ -692,6 +757,7 @@ export class Game {
       hunter.grow(this.comboMultiplier())
       this.audio.play('chomp')
       this.addMission('eatSmall', 1)
+      this.floatBadge(`+${gain * mult}`, prey.x, prey.z)
       if (navigator.vibrate) navigator.vibrate([10, 30, 12])
     }
     if (!prey.isPlayer && !prey.isBoss) {
@@ -729,7 +795,7 @@ export class Game {
     writeSave(this.save)
     el('over-size').textContent = String(size)
     el('over-gems').textContent = String(this.roundGems)
-    el('over-title').textContent = size >= this.save.best ? 'Nowy rekord!' : 'Prawie!'
+    el('over-best').textContent = String(this.save.best)
     el('boss-banner').hidden = true
     this.setMode('over')
     this.syncHome()
@@ -742,11 +808,30 @@ export class Game {
     })
   }
 
-  private showBanner(title: string, detail: string): void {
-    const banner = el('reward-banner')
-    banner.hidden = false
-    banner.innerHTML = `<strong>${title}</strong><span>${detail}</span>`
-    this.bannerTimer = 2.2
+  private floatBadge(text: string, x?: number, z?: number): void {
+    const layer = el('float-layer')
+    const node = document.createElement('div')
+    node.className = 'float-badge'
+    node.textContent = text
+    let left = window.innerWidth * 0.5
+    let top = window.innerHeight * 0.38
+    if (x !== undefined && z !== undefined) {
+      const screen = this.project(x, 1.4, z)
+      if (screen) {
+        left = screen.x
+        top = screen.y
+      }
+    } else if (this.player) {
+      const screen = this.project(this.player.x, 1.8 + this.player.hopY, this.player.z)
+      if (screen) {
+        left = screen.x
+        top = screen.y
+      }
+    }
+    node.style.left = `${left}px`
+    node.style.top = `${top}px`
+    layer.appendChild(node)
+    window.setTimeout(() => node.remove(), 1000)
   }
 
   private updateCamera(dt: number, playing: boolean): void {
@@ -777,29 +862,25 @@ export class Game {
     const size = Math.floor(this.player?.size ?? 0)
     el('hud-size').textContent = String(size)
     el('hud-gems').textContent = String(this.save.gems)
-    el('hud-best').textContent = String(Math.max(this.save.best, size))
-    el('tier-pill').textContent = evolutionFor(this.player?.size ?? 0).name
+    el('tier-pill').textContent = evolutionFor(this.player?.size ?? 0).icon
     el<HTMLButtonElement>('boost-btn').style.setProperty('--energy', this.energy.toFixed(3))
     const active = (Object.keys(this.powers) as PowerId[]).find((id) => this.powers[id] > 0)
     const pill = el('power-pill')
     if (active) {
       pill.hidden = false
-      pill.textContent = `${POWERS[active].name} ${Math.ceil(this.powers[active])} s`
+      pill.textContent = POWERS[active].icon
     } else pill.hidden = true
     const combo = el('combo')
     const mult = this.comboMultiplier()
     if (mult > 1) {
       combo.hidden = false
-      combo.textContent = `Seria x${mult}!`
+      combo.textContent = `x${mult}`
     } else combo.hidden = true
     const mission = MISSIONS[this.missionIndex % MISSIONS.length]
-    el('mission-text').textContent = mission.text
+    el('mission-icon').textContent = mission.icon
     el('mission-progress').textContent = `${this.missionProgress}/${mission.goal}`
     el('mission-fill').style.width = `${(this.missionProgress / mission.goal) * 100}%`
     el('boss-banner').hidden = !(this.boss?.alive)
-    const board = el('leaderboard')
-    const top = this.snakes.filter((snake) => snake.alive).sort((a, b) => b.size - a.size).slice(0, 5)
-    board.innerHTML = top.map((snake) => `<li>${snake.isPlayer ? 'Ty' : snake.name} · ${Math.floor(snake.size)}</li>`).join('')
   }
 
   private updateTags(): void {
