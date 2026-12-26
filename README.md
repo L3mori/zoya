@@ -4,7 +4,7 @@ Zoya to darmowa, przyjazna dzieciom arena węża z klocków 3D. Bez logowania, b
 
 Graj online: [https://l3mori.github.io/zoya/](https://l3mori.github.io/zoya/)
 
-W grze zbierasz klejnoty, zjadasz mniejsze węże, wykonujesz misje, otwierasz skrzynie skarbów i uciekasz przed Królem Węży. Są trzy światy, skórki, moce oraz darmowy sklep ulepszeń. Postęp zapisuje się w przeglądarce.
+W grze zbierasz klejnoty, zjadasz mniejsze węże, wykonujesz misje, otwierasz skrzynie skarbów i uciekasz przed Królem Węży. Arena jest duża, z minimapą, tęczowym trybem combo, pierścieniami przyspieszenia i trzema światami. Są skórki, moce oraz darmowy sklep ulepszeń. Postęp zapisuje się w przeglądarce.
 
 Na iPhonie możesz dodać Zoyę do ekranu początkowego i grać także offline.
 

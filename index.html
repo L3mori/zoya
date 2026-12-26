@@ -36,7 +36,7 @@
         <div class="icon-pill best-pill">👑 <strong id="home-best">0</strong></div>
         <div id="biome-row" class="biome-row"></div>
         <div id="skin-grid" class="skin-grid"></div>
-        <button id="play-btn" class="play-btn" type="button" aria-label="Graj">▶️ GRAJ</button>
+        <button id="play-btn" class="play-btn" type="button" aria-label="Graj">▶️</button>
         <button id="shop-btn" class="icon-btn shop-launch" type="button" aria-label="Ulepszenia">🛍️</button>
       </div>
 
@@ -52,6 +52,10 @@
             <button id="home-btn" class="icon-btn" type="button" aria-label="Dom">🏠</button>
           </div>
         </div>
+        <div id="fever" class="fever-bar" aria-hidden="true">
+          <span class="fever-star">⭐</span>
+          <div class="fever-track"><span id="fever-fill"></span></div>
+        </div>
         <div id="mission" class="mission">
           <span id="mission-icon">💎</span>
           <strong id="mission-progress">0/3</strong>
@@ -61,6 +65,8 @@
         <div id="power-pill" class="power-pill" hidden></div>
         <div id="combo" class="combo" hidden></div>
       </div>
+
+      <canvas id="minimap" width="168" height="168" hidden aria-hidden="true"></canvas>
 
       <div id="float-layer" aria-hidden="true"></div>
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 
 const BOX = new THREE.BoxGeometry(1, 1, 1)
-const MAX = 180
+const MAX = 260
 const _m = new THREE.Matrix4()
 const _p = new THREE.Vector3()
 const _q = new THREE.Quaternion()
@@ -56,6 +56,13 @@ export class Particles {
       bit.scale = 0.16 + Math.random() * 0.12
       spawned += 1
       if (spawned >= count) break
+    }
+  }
+
+  confetti(x: number, y: number, z: number, count: number): void {
+    const colors = [0xff6b9a, 0xffe066, 0x5ce1ff, 0x7dce4a, 0xc77dff, 0xff8a3d]
+    for (let i = 0; i < count; i++) {
+      this.burst(x, y, z, colors[i % colors.length], 1)
     }
   }
 

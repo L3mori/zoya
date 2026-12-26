@@ -1,9 +1,11 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type { AiPersonality, SkinId } from './config'
-import { MAX_SEGMENTS, skinById } from './config'
+import { MAX_SEGMENTS, SNAKE_SCALE, skinById } from './config'
 import { solid } from './textures'
 
-const BOX = new THREE.BoxGeometry(1, 1, 1)
+const ROUND = new RoundedBoxGeometry(1, 1, 1, 2, 0.22)
+const SPHERE = new THREE.SphereGeometry(1, 10, 8)
 const _m = new THREE.Matrix4()
 const _p = new THREE.Vector3()
 const _q = new THREE.Quaternion()
@@ -39,6 +41,10 @@ export class Snake {
   telegraph = 0
   dash = 0
   chompBonus = 0
+  fever = false
+  shielded = false
+  lookX = 0
+  lookZ = 1
   body: Point[] = []
   group = new THREE.Group()
   tag: HTMLDivElement
@@ -51,6 +57,9 @@ export class Snake {
   private wingL: THREE.Mesh | null = null
   private wingR: THREE.Mesh | null = null
   private aura: THREE.Mesh
+  private shadow: THREE.Mesh
+  private bubble: THREE.Mesh
+  private pupils: THREE.Mesh[] = []
   private materials: THREE.Material[] = []
 
   constructor(name: string, skin: SkinId, isPlayer: boolean) {
@@ -59,7 +68,7 @@ export class Snake {
     this.isPlayer = isPlayer
     const mat = solid(0xffffff)
     this.materials.push(mat)
-    this.mesh = new THREE.InstancedMesh(BOX, mat, MAX_SEGMENTS)
+    this.mesh = new THREE.InstancedMesh(ROUND, mat, MAX_SEGMENTS)
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     this.mesh.frustumCulled = false
     this.group.add(this.mesh)
@@ -68,27 +77,32 @@ export class Snake {
     const look = skinById(skin)
     const headMat = solid(look.head)
     this.materials.push(headMat)
-    const headMesh = new THREE.Mesh(BOX, headMat)
-    headMesh.scale.setScalar(1.05)
+    const headMesh = new THREE.Mesh(ROUND, headMat)
+    headMesh.scale.setScalar(1.08)
     this.head.add(headMesh)
 
     const eyeWhite = solid(0xffffff)
     const pupil = solid(0x243044)
-    this.materials.push(eyeWhite, pupil)
+    const cheek = solid(0xff8fb8)
+    this.materials.push(eyeWhite, pupil, cheek)
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(BOX, eyeWhite)
-      eye.scale.set(0.28, 0.28, 0.12)
-      eye.position.set(side * 0.24, 0.16, 0.52)
-      const dot = new THREE.Mesh(BOX, pupil)
-      dot.scale.set(0.12, 0.14, 0.08)
-      dot.position.set(side * 0.24, 0.16, 0.6)
-      this.head.add(eye, dot)
+      const eye = new THREE.Mesh(SPHERE, eyeWhite)
+      eye.scale.set(0.2, 0.22, 0.12)
+      eye.position.set(side * 0.26, 0.18, 0.5)
+      const dot = new THREE.Mesh(SPHERE, pupil)
+      dot.scale.set(0.09, 0.11, 0.07)
+      dot.position.set(side * 0.26, 0.18, 0.58)
+      const blush = new THREE.Mesh(SPHERE, cheek)
+      blush.scale.set(0.1, 0.06, 0.05)
+      blush.position.set(side * 0.38, -0.02, 0.42)
+      this.head.add(eye, dot, blush)
+      this.pupils.push(dot)
     }
 
-    this.mouth = new THREE.Mesh(BOX, solid(0xff5f7a))
+    this.mouth = new THREE.Mesh(ROUND, solid(0xff5f7a))
     this.materials.push(this.mouth.material as THREE.Material)
-    this.mouth.scale.set(0.42, 0.12, 0.16)
-    this.mouth.position.set(0, -0.18, 0.56)
+    this.mouth.scale.set(0.4, 0.1, 0.14)
+    this.mouth.position.set(0, -0.2, 0.54)
     this.head.add(this.mouth)
 
     this.extras = new THREE.Group()
@@ -97,19 +111,36 @@ export class Snake {
 
     const crownMat = solid(0xffd24a)
     this.materials.push(crownMat)
-    this.crown = new THREE.Mesh(BOX, crownMat)
-    this.crown.scale.set(0.7, 0.22, 0.7)
-    this.crown.position.set(0, 0.72, 0)
+    this.crown = new THREE.Mesh(ROUND, crownMat)
+    this.crown.scale.set(0.62, 0.18, 0.62)
+    this.crown.position.set(0, 0.7, 0)
     this.crown.visible = false
     this.head.add(this.crown)
     const auraMat = new THREE.MeshBasicMaterial({ color: 0xffd0e4, transparent: true, opacity: 0.28 })
     this.materials.push(auraMat)
-    this.aura = new THREE.Mesh(BOX, auraMat)
-    this.aura.scale.set(1.45, 0.18, 1.45)
+    this.aura = new THREE.Mesh(ROUND, auraMat)
+    this.aura.scale.set(1.45, 0.16, 1.45)
     this.aura.position.set(0, -0.42, 0)
     this.aura.visible = false
     this.head.add(this.aura)
     this.group.add(this.head)
+
+    const shadowMat = new THREE.MeshBasicMaterial({ color: 0x243044, transparent: true, opacity: 0.18, depthWrite: false })
+    this.materials.push(shadowMat)
+    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.7, 16), shadowMat)
+    this.shadow.rotation.x = -Math.PI / 2
+    this.group.add(this.shadow)
+
+    const bubbleMat = new THREE.MeshBasicMaterial({
+      color: 0xb8f0ff,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    })
+    this.materials.push(bubbleMat)
+    this.bubble = new THREE.Mesh(SPHERE, bubbleMat)
+    this.bubble.visible = false
+    this.group.add(this.bubble)
 
     this.tag = document.createElement('div')
     this.tag.className = 'snake-tag'
@@ -129,16 +160,20 @@ export class Snake {
     this.hopCooldown = 0
     this.telegraph = 0
     this.dash = 0
+    this.fever = false
+    this.shielded = false
+    this.lookX = x + Math.sin(heading) * 4
+    this.lookZ = z + Math.cos(heading) * 4
     this.history = []
     this.body = []
-    for (let i = 0; i < 24; i++) this.history.push({ x, z: z - i * 0.2 })
+    for (let i = 0; i < 24; i++) this.history.push({ x, z: z - i * 0.14 })
     this.group.visible = true
     this.tag.hidden = false
     this.rebuildBody()
   }
 
   get radius(): number {
-    return 0.42 + Math.min(this.size, 40) * 0.006 + this.chompBonus
+    return (0.3 + Math.min(this.size, 40) * 0.004 + this.chompBonus * 0.7) * (this.isBoss ? 1.12 : 1)
   }
 
   get airborne(): boolean {
@@ -163,13 +198,18 @@ export class Snake {
     this.aura.visible = true
   }
 
+  setLook(x: number, z: number): void {
+    this.lookX = x
+    this.lookZ = z
+  }
+
   get segmentCount(): number {
     return Math.max(6, Math.min(MAX_SEGMENTS, 6 + Math.floor(this.size * 0.72)))
   }
 
   grow(amount: number): void {
     this.size += amount
-    this.chomp = 0.22
+    this.chomp = 0.24
   }
 
   turnToward(target: number, dt: number, rate: number): void {
@@ -207,7 +247,7 @@ export class Snake {
       this.turnToward(inward, dt, 6)
     }
     this.history.push({ x: this.x, z: this.z })
-    if (this.history.length > 700) this.history.splice(0, this.history.length - 700)
+    if (this.history.length > 900) this.history.splice(0, this.history.length - 900)
     this.rebuildBody()
     this.syncVisual(dt)
   }
@@ -230,7 +270,7 @@ export class Snake {
 
   private rebuildBody(): void {
     const count = this.segmentCount
-    const spacing = 0.58 + Math.min(this.size, 36) * 0.004
+    const spacing = (0.4 + Math.min(this.size, 36) * 0.0028) * (this.isBoss ? 1.08 : 1)
     this.body = []
     let remaining = spacing
     let i = this.history.length - 1
@@ -261,18 +301,20 @@ export class Snake {
 
   private syncVisual(dt: number): void {
     const look = skinById(this.skin)
-    const scale = 0.7 + Math.min(this.size, 42) * 0.007
+    const scale = (0.48 + Math.min(this.size, 42) * 0.0046) * (SNAKE_SCALE / 0.66)
     const count = this.body.length
     this.mesh.count = count
     for (let i = 0; i < count; i++) {
       const part = this.body[i]
       const next = this.body[Math.max(0, i - 1)]
       const yaw = Math.atan2(next.x - part.x, next.z - part.z)
-      _p.set(part.x, scale * 0.55 + this.hopY, part.z)
+      const taper = 1 - (i / Math.max(1, count - 1)) * 0.46
+      _p.set(part.x, scale * 0.52 * taper + this.hopY, part.z)
       _e.set(0, yaw, 0)
       _q.setFromEuler(_e)
       const pulse = this.isPlayer && this.invuln > 0 && Math.sin(performance.now() / 70) > 0 ? 0.82 : 1
-      _s.setScalar(scale * pulse)
+      const bodyScale = scale * taper * pulse
+      _s.set(bodyScale, bodyScale * 0.92, bodyScale)
       _m.compose(_p, _q, _s)
       this.mesh.setMatrixAt(i, _m)
       this.mesh.setColorAt(i, this.segmentColor(i, look.body, look.accent))
@@ -280,15 +322,23 @@ export class Snake {
     this.mesh.instanceMatrix.needsUpdate = true
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
 
-    this.head.position.set(this.x, scale * 0.62 + this.hopY, this.z)
+    const chomp = this.chomp > 0 ? this.chomp / 0.24 : 0
+    this.head.position.set(this.x, scale * 0.6 + this.hopY, this.z)
     this.head.rotation.y = this.heading
     const glow = this.telegraph > 0 ? 1.18 + Math.sin(performance.now() / 50) * 0.08 : 1
-    this.head.scale.setScalar(scale * 1.12 * glow * (this.isBoss ? 1.18 : 1))
-    this.mouth.scale.y = this.chomp > 0 ? 0.28 : 0.12
+    const headScale = scale * 1.14 * glow * (this.isBoss ? 1.16 : 1)
+    this.head.scale.set(headScale * (1 + chomp * 0.12), headScale * (1 - chomp * 0.16), headScale * (1 + chomp * 0.1))
+    this.mouth.scale.y = this.chomp > 0 ? 0.26 : 0.1
     this.crown.visible = this.rank === 1 || this.isBoss
     this.aura.rotation.y += 0.04
     this.aura.visible = this.aura.visible && this.alive
     this.group.visible = this.alive
+    this.shadow.position.set(this.x, 0.03, this.z)
+    this.shadow.scale.setScalar(scale * (1.15 + Math.min(this.size, 30) * 0.01))
+    this.bubble.visible = this.shielded && this.alive
+    this.bubble.position.set(this.x, 0.55 + this.hopY, this.z)
+    this.bubble.scale.setScalar(scale * 2.4 + 0.4)
+    this.aimPupils()
     if (this.wingL && this.wingR) {
       const flap = Math.sin(performance.now() / 80) * 0.5
       this.wingL.rotation.z = 0.6 + flap
@@ -297,9 +347,26 @@ export class Snake {
     void dt
   }
 
+  private aimPupils(): void {
+    const dx = this.lookX - this.x
+    const dz = this.lookZ - this.z
+    const fx = Math.sin(this.heading)
+    const fz = Math.cos(this.heading)
+    const rx = Math.cos(this.heading)
+    const rz = -Math.sin(this.heading)
+    const localX = dx * rx + dz * rz
+    const localZ = dx * fx + dz * fz
+    const ox = Math.max(-0.06, Math.min(0.06, localX * 0.02))
+    const oz = Math.max(-0.02, Math.min(0.04, localZ * 0.01))
+    for (let i = 0; i < this.pupils.length; i++) {
+      const side = i === 0 ? -1 : 1
+      this.pupils[i].position.set(side * 0.26 + ox, 0.18, 0.58 + oz)
+    }
+  }
+
   private segmentColor(index: number, body: number, accent: number): THREE.Color {
-    if (this.skin === 'rainbow') {
-      _c.setHSL((index * 0.08 + performance.now() / 4000) % 1, 0.75, 0.58)
+    if (this.fever || this.skin === 'rainbow') {
+      _c.setHSL((index * 0.08 + performance.now() / 1800) % 1, 0.78, 0.6)
       return _c
     }
     if (this.skin === 'bee') {
@@ -323,7 +390,7 @@ export class Snake {
       this.materials.push(gill)
       for (const side of [-1, 1]) {
         for (let i = 0; i < 3; i++) {
-          const bit = new THREE.Mesh(BOX, gill)
+          const bit = new THREE.Mesh(ROUND, gill)
           bit.scale.set(0.12, 0.28, 0.12)
           bit.position.set(side * 0.62, 0.1 - i * 0.08, 0.1 - i * 0.12)
           this.extras.add(bit)
@@ -332,8 +399,8 @@ export class Snake {
     } else if (this.skin === 'bee') {
       const wingMat = new THREE.MeshLambertMaterial({ color: 0xf4fbff, transparent: true, opacity: 0.85 })
       this.materials.push(wingMat)
-      this.wingL = new THREE.Mesh(BOX, wingMat)
-      this.wingR = new THREE.Mesh(BOX, wingMat)
+      this.wingL = new THREE.Mesh(ROUND, wingMat)
+      this.wingR = new THREE.Mesh(ROUND, wingMat)
       this.wingL.scale.set(0.5, 0.08, 0.28)
       this.wingR.scale.set(0.5, 0.08, 0.28)
       this.wingL.position.set(-0.55, 0.35, -0.05)
@@ -343,7 +410,7 @@ export class Snake {
       const horn = solid(look.accent)
       this.materials.push(horn)
       for (const side of [-1, 1]) {
-        const bit = new THREE.Mesh(BOX, horn)
+        const bit = new THREE.Mesh(ROUND, horn)
         bit.scale.set(0.16, 0.42, 0.16)
         bit.position.set(side * 0.28, 0.62, -0.1)
         this.extras.add(bit)
@@ -352,7 +419,7 @@ export class Snake {
       const ear = solid(look.accent)
       this.materials.push(ear)
       for (const side of [-1, 1]) {
-        const bit = new THREE.Mesh(BOX, ear)
+        const bit = new THREE.Mesh(ROUND, ear)
         bit.scale.set(0.18, 0.7, 0.16)
         bit.position.set(side * 0.26, 0.78, -0.05)
         this.extras.add(bit)
@@ -360,7 +427,7 @@ export class Snake {
     } else if (this.skin === 'emerald') {
       const leaf = solid(look.accent)
       this.materials.push(leaf)
-      const bit = new THREE.Mesh(BOX, leaf)
+      const bit = new THREE.Mesh(ROUND, leaf)
       bit.scale.set(0.34, 0.12, 0.34)
       bit.position.set(0, 0.62, 0)
       this.extras.add(bit)

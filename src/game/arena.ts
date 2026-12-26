@@ -18,17 +18,25 @@ export type SlimePad = {
   cool: number
 }
 
+export type BoostRing = {
+  x: number
+  z: number
+  mesh: THREE.Group
+  cool: number
+}
+
 export class ArenaToys {
   group = new THREE.Group()
   chests: Chest[] = []
   pads: SlimePad[] = []
+  rings: BoostRing[] = []
 
   constructor() {
     const chestMat = lambert(texGold())
     const lidMat = lambert(texWood(), 0xffe08a)
     const slimeMat = glow(0x5dff6a)
     const slimeTop = glow(0xb8ff7a)
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       const group = new THREE.Group()
       const base = new THREE.Mesh(BOX, chestMat)
       base.scale.set(0.9, 0.55, 0.7)
@@ -43,7 +51,7 @@ export class ArenaToys {
       this.group.add(group)
       this.chests.push({ x: 0, z: 0, alive: false, group })
     }
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       const mesh = new THREE.Mesh(BOX, slimeMat)
       mesh.scale.set(1.35, 0.28, 1.35)
       const top = new THREE.Mesh(BOX, slimeTop)
@@ -53,18 +61,44 @@ export class ArenaToys {
       this.group.add(mesh)
       this.pads.push({ x: 0, z: 0, mesh, cool: 0 })
     }
+    const ringMat = glow(0x4fc3f7)
+    const chevMat = glow(0xfff4a8)
+    for (let i = 0; i < 7; i++) {
+      const mesh = new THREE.Group()
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.12, 8, 22), ringMat)
+      ring.rotation.x = Math.PI / 2
+      ring.position.y = 0.08
+      mesh.add(ring)
+      for (let c = 0; c < 3; c++) {
+        const chev = new THREE.Mesh(BOX, chevMat)
+        chev.scale.set(0.42, 0.08, 0.16)
+        chev.position.set(0, 0.1, -0.28 + c * 0.28)
+        mesh.add(chev)
+      }
+      const pad = new THREE.Mesh(new THREE.CircleGeometry(1.05, 18), new THREE.MeshBasicMaterial({
+        color: 0x7ad7ff,
+        transparent: true,
+        opacity: 0.35,
+      }))
+      pad.rotation.x = -Math.PI / 2
+      pad.position.y = 0.03
+      mesh.add(pad)
+      this.group.add(mesh)
+      this.rings.push({ x: 0, z: 0, mesh, cool: 0 })
+    }
   }
 
   reset(): void {
     for (const chest of this.chests) this.placeChest(chest)
     for (const pad of this.pads) this.placePad(pad)
+    for (const ring of this.rings) this.placeRing(ring)
   }
 
   update(dt: number): void {
     for (const chest of this.chests) {
       if (!chest.alive) {
         chest.group.visible = false
-        if (Math.random() < dt * 0.06) this.placeChest(chest)
+        if (Math.random() < dt * 0.05) this.placeChest(chest)
         continue
       }
       chest.group.visible = true
@@ -76,10 +110,16 @@ export class ArenaToys {
       pad.mesh.position.set(pad.x, 0.16 + Math.sin(performance.now() / 240 + pad.z) * 0.04, pad.z)
       pad.mesh.scale.y = 0.28 + Math.sin(performance.now() / 180) * 0.03
     }
+    for (const ring of this.rings) {
+      ring.cool = Math.max(0, ring.cool - dt)
+      ring.mesh.position.set(ring.x, 0.02 + Math.sin(performance.now() / 260 + ring.x) * 0.03, ring.z)
+      ring.mesh.rotation.y += dt * 0.8
+      ring.mesh.visible = ring.cool <= 0
+    }
   }
 
   private placeChest(chest: Chest): void {
-    const spot = randomSpot()
+    const spot = randomSpot(10)
     chest.x = spot.x
     chest.z = spot.z
     chest.alive = true
@@ -87,14 +127,26 @@ export class ArenaToys {
   }
 
   private placePad(pad: SlimePad): void {
-    const spot = randomSpot()
+    const spot = randomSpot(8)
     pad.x = spot.x
     pad.z = spot.z
     pad.cool = 0
   }
+
+  private placeRing(ring: BoostRing): void {
+    const spot = randomSpot(8)
+    ring.x = spot.x
+    ring.z = spot.z
+    ring.cool = 0
+  }
 }
 
-function randomSpot(): { x: number; z: number } {
-  const r = ARENA - 4
-  return { x: (Math.random() * 2 - 1) * r, z: (Math.random() * 2 - 1) * r }
+function randomSpot(minR: number): { x: number; z: number } {
+  const r = ARENA - 5
+  for (let i = 0; i < 8; i++) {
+    const x = (Math.random() * 2 - 1) * r
+    const z = (Math.random() * 2 - 1) * r
+    if (Math.hypot(x, z) >= minR) return { x, z }
+  }
+  return { x: minR + 4, z: 0 }
 }

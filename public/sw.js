@@ -1,4 +1,4 @@
-const CACHE = 'zoya-shell-v5'
+const CACHE = 'zoya-shell-v6'
 const SHELL = [
   './',
   './index.html',

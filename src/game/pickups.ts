@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { PickupKind, PowerId } from './config'
 import { ARENA, POWERS } from './config'
-import { glow, lambert, solid, texApple, texGem, texGold } from './textures'
+import { glow, lambert, solid, texApple, texGem, texGold, texIcon } from './textures'
 
 const BOX = new THREE.BoxGeometry(1, 1, 1)
 const _m = new THREE.Matrix4()
@@ -24,14 +24,15 @@ export type PowerPickup = {
   x: number
   z: number
   alive: boolean
-  mesh: THREE.Mesh
+  mesh: THREE.Group
 }
 
 const CAP: Record<PickupKind, number> = {
-  apple: 36,
-  gold: 14,
-  gem: 28,
-  block: 64,
+  apple: 48,
+  gold: 18,
+  gem: 40,
+  mega: 8,
+  block: 80,
 }
 
 export class PickupField {
@@ -45,6 +46,7 @@ export class PickupField {
       apple: new THREE.InstancedMesh(BOX, lambert(texApple()), CAP.apple),
       gold: new THREE.InstancedMesh(BOX, lambert(texGold()), CAP.gold),
       gem: new THREE.InstancedMesh(BOX, lambert(texGem()), CAP.gem),
+      mega: new THREE.InstancedMesh(BOX, glow(0x7af0ff), CAP.mega),
       block: new THREE.InstancedMesh(BOX, solid(0xffffff), CAP.block),
     }
     for (const mesh of Object.values(this.meshes)) {
@@ -53,10 +55,18 @@ export class PickupField {
       mesh.count = 0
       this.group.add(mesh)
     }
-    const ids: PowerId[] = ['speed', 'magnet', 'shield', 'growth']
+    const ids: PowerId[] = ['turbo', 'magnet', 'shield', 'fever']
     for (const id of ids) {
-      const mesh = new THREE.Mesh(BOX, glow(POWERS[id].color))
-      mesh.scale.setScalar(0.85)
+      const mesh = new THREE.Group()
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.48, 12, 10), glow(POWERS[id].color))
+      const icon = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: texIcon(POWERS[id].icon, '#ffffff'),
+        transparent: true,
+        depthWrite: false,
+      }))
+      icon.scale.set(0.72, 0.72, 0.72)
+      icon.position.y = 0.02
+      mesh.add(orb, icon)
       this.group.add(mesh)
       this.powers.push({ id, x: 0, z: 0, alive: false, mesh })
     }
@@ -64,9 +74,10 @@ export class PickupField {
 
   reset(): void {
     this.items = []
-    for (let i = 0; i < 28; i++) this.spawn('apple')
-    for (let i = 0; i < 8; i++) this.spawn('gold')
-    for (let i = 0; i < 8; i++) this.spawn('gem')
+    for (let i = 0; i < 40; i++) this.spawn('apple')
+    for (let i = 0; i < 10; i++) this.spawn('gold')
+    for (let i = 0; i < 12; i++) this.spawn('gem')
+    for (let i = 0; i < 4; i++) this.spawn('mega')
     for (const power of this.powers) this.placePower(power)
   }
 
@@ -78,10 +89,23 @@ export class PickupField {
       kind,
       x: spot.x,
       z: spot.z,
-      value: value ?? (kind === 'gem' ? 5 : kind === 'gold' ? 3 : kind === 'block' ? 2 : 1),
+      value: value ?? (kind === 'mega' ? 8 : kind === 'gem' ? 5 : kind === 'gold' ? 3 : kind === 'block' ? 2 : 1),
       alive: true,
       spin: Math.random() * Math.PI,
     })
+  }
+
+  spawnTrail(fromX: number, fromZ: number, toX: number, toZ: number, count = 10): void {
+    const dx = toX - fromX
+    const dz = toZ - fromZ
+    const dist = Math.hypot(dx, dz) || 1
+    const nx = -dz / dist
+    const nz = dx / dist
+    for (let i = 1; i <= count; i++) {
+      const t = i / (count + 1)
+      const curve = Math.sin(t * Math.PI) * 3.4
+      this.spawn(i === count ? 'mega' : 'gem', fromX + dx * t + nx * curve, fromZ + dz * t + nz * curve)
+    }
   }
 
   burst(x: number, z: number, count: number, colorBlocks: boolean): void {
@@ -100,9 +124,10 @@ export class PickupField {
         const dx = magnet.x - item.x
         const dz = magnet.z - item.z
         const dist = Math.hypot(dx, dz)
+        const zip = dist < 2.4 ? 18 : 11
         if (dist < magnetRange && dist > 0.05) {
-          item.x += (dx / dist) * 10 * dt
-          item.z += (dz / dist) * 10 * dt
+          item.x += (dx / dist) * zip * dt
+          item.z += (dz / dist) * zip * dt
         }
       }
     }
@@ -112,18 +137,18 @@ export class PickupField {
         continue
       }
       power.mesh.visible = true
-      power.mesh.position.set(power.x, 0.85 + Math.sin(performance.now() / 280) * 0.12, power.z)
-      power.mesh.rotation.y += dt * 1.8
-      power.mesh.rotation.x += dt * 0.7
+      power.mesh.position.set(power.x, 0.95 + Math.sin(performance.now() / 280) * 0.14, power.z)
+      power.mesh.rotation.y += dt * 1.4
     }
     this.sync()
-    if (this.items.filter((item) => item.alive && item.kind === 'apple').length < 18) this.spawn('apple')
-    if (this.items.filter((item) => item.alive && item.kind === 'gold').length < 5) this.spawn('gold')
-    if (this.items.filter((item) => item.alive && item.kind === 'gem').length < 5) this.spawn('gem')
+    if (this.items.filter((item) => item.alive && item.kind === 'apple').length < 26) this.spawn('apple')
+    if (this.items.filter((item) => item.alive && item.kind === 'gold').length < 6) this.spawn('gold')
+    if (this.items.filter((item) => item.alive && item.kind === 'gem').length < 8) this.spawn('gem')
+    if (this.items.filter((item) => item.alive && item.kind === 'mega').length < 3) this.spawn('mega')
     for (const power of this.powers) {
       if (!power.alive && Math.random() < dt * 0.08) this.placePower(power)
     }
-    if (this.items.length > 220) this.items = this.items.filter((item) => item.alive)
+    if (this.items.length > 280) this.items = this.items.filter((item) => item.alive)
   }
 
   private placePower(power: PowerPickup): void {
@@ -134,7 +159,7 @@ export class PickupField {
   }
 
   private sync(): void {
-    const buckets: Record<PickupKind, Pickup[]> = { apple: [], gold: [], gem: [], block: [] }
+    const buckets: Record<PickupKind, Pickup[]> = { apple: [], gold: [], gem: [], mega: [], block: [] }
     for (const item of this.items) if (item.alive) buckets[item.kind].push(item)
     for (const kind of Object.keys(buckets) as PickupKind[]) {
       const mesh = this.meshes[kind]
@@ -142,11 +167,11 @@ export class PickupField {
       mesh.count = Math.min(list.length, CAP[kind])
       for (let i = 0; i < mesh.count; i++) {
         const item = list[i]
-        const y = kind === 'gem' ? 0.7 : 0.45
-        _p.set(item.x, y, item.z)
+        const y = kind === 'mega' ? 0.95 : kind === 'gem' ? 0.7 : 0.45
+        _p.set(item.x, y + (kind === 'mega' ? Math.sin(performance.now() / 220 + i) * 0.12 : 0), item.z)
         _e.set(kind === 'block' ? 0 : 0.4, item.spin, 0)
         _q.setFromEuler(_e)
-        const sc = kind === 'gold' ? 0.48 : kind === 'gem' ? 0.42 : 0.38
+        const sc = kind === 'mega' ? 0.72 : kind === 'gold' ? 0.48 : kind === 'gem' ? 0.42 : 0.38
         _s.setScalar(sc)
         _m.compose(_p, _q, _s)
         mesh.setMatrixAt(i, _m)
@@ -159,6 +184,6 @@ export class PickupField {
 }
 
 function randomSpot(): { x: number; z: number } {
-  const r = ARENA - 3
+  const r = ARENA - 4
   return { x: (Math.random() * 2 - 1) * r, z: (Math.random() * 2 - 1) * r }
 }
