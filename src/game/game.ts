@@ -39,13 +39,13 @@ import { buildWorld, disposeWorld, type WorldHandle } from './world'
 type Mode = 'home' | 'play' | 'pause' | 'over'
 
 const _proj = new THREE.Vector3()
-const STEER_DEADZONE = 2.2
-const STEER_SMOOTH = 7.2
-const PLAYER_SPEED = 6.15
-const PLAYER_TURN_MAX = 3.55
-const PLAYER_KEY_TURN_MAX = 2.35
-const TURN_DAMP = 7.4
-const TURN_FULL_ANGLE = Math.PI * 0.78
+const STEER_DEADZONE = 1.42
+const STEER_SMOOTH = 34
+const PLAYER_SPEED = 5.9
+const PLAYER_TURN_MAX = 5.35
+const PLAYER_KEY_TURN_MAX = 3.15
+const TURN_DAMP = 15.5
+const TURN_FULL_ANGLE = Math.PI * 0.5
 const BOOST_MULT = 1.58
 
 function el<T extends HTMLElement>(id: string): T {
@@ -527,7 +527,8 @@ export class Game {
 
   private turnGain(absDiff: number): number {
     const t = Math.min(1, absDiff / TURN_FULL_ANGLE)
-    return t * t * (3 - 2 * t)
+    const eased = t * t * (3 - 2 * t)
+    return t * 0.38 + eased * 0.62
   }
 
   private steerToward(snake: Snake, desired: number, dt: number, maxRate: number): void {
