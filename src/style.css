@@ -83,12 +83,28 @@ body {
 h1 {
   margin: 4px 0 0;
   text-align: center;
-  font-size: clamp(64px, 18vw, 88px);
-  line-height: 0.9;
-  letter-spacing: 0.06em;
+  font-size: clamp(56px, 16vw, 84px);
+  line-height: 0.95;
+  letter-spacing: 0.08em;
   font-weight: 900;
   color: #ff5f9a;
-  text-shadow: 0 5px 0 #ffd0e4, 0 12px 22px rgba(255, 95, 154, 0.28);
+  text-shadow:
+    0 5px 0 #ffd0e4,
+    0 0 18px rgba(255, 176, 210, 0.7),
+    0 12px 22px rgba(255, 95, 154, 0.28);
+}
+
+.title-heart,
+.title-star {
+  display: inline-block;
+  font-size: 0.42em;
+  letter-spacing: 0;
+  vertical-align: 0.35em;
+  animation: bounce 1.6s ease-in-out infinite;
+}
+
+.title-star {
+  animation-delay: 0.35s;
 }
 
 .icon-pill {

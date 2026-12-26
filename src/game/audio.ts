@@ -13,6 +13,7 @@ type SoundName =
   | 'boss'
   | 'whoosh'
   | 'fever'
+  | 'ping'
 
 const PENTA = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51]
 
@@ -68,8 +69,13 @@ export class GameAudio {
       this.tone(ctx, now + 0.07, 784, 0.12, 'sine', 0.07)
       this.tone(ctx, now + 0.14, 1046, 0.14, 'sine', 0.06)
     } else if (name === 'boss') {
-      this.tone(ctx, now, 196, 0.16, 'triangle', 0.06)
-      this.tone(ctx, now + 0.12, 247, 0.18, 'triangle', 0.06)
+      this.tone(ctx, now, 523, 0.1, 'sine', 0.07)
+      this.tone(ctx, now + 0.1, 659, 0.1, 'sine', 0.07)
+      this.tone(ctx, now + 0.2, 784, 0.12, 'sine', 0.07)
+      this.tone(ctx, now + 0.32, 1046, 0.18, 'triangle', 0.06)
+    } else if (name === 'ping') {
+      this.tone(ctx, now, 988, 0.08, 'sine', 0.06)
+      this.tone(ctx, now + 0.08, 1318, 0.12, 'sine', 0.05)
     } else if (name === 'whoosh') {
       this.tone(ctx, now, 240, 0.16, 'sawtooth', 0.025)
       this.tone(ctx, now + 0.04, 520, 0.12, 'sine', 0.05)

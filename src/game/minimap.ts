@@ -25,6 +25,7 @@ export class Minimap {
     heading: number,
     chests: MinimapBlip[],
     boss: MinimapBlip | null,
+    chestPulse = 0,
   ): void {
     const ctx = this.ctx
     const w = this.canvas.width
@@ -52,11 +53,12 @@ export class Minimap {
 
     for (const chest of chests) {
       const p = toMap(chest.x, chest.z)
+      const pulse = 4.2 + chestPulse * (1.6 + Math.sin(performance.now() / 90) * 1.2)
       ctx.fillStyle = '#ffd24a'
       ctx.shadowColor = '#ffe58a'
-      ctx.shadowBlur = 8
+      ctx.shadowBlur = 8 + chestPulse * 10
       ctx.beginPath()
-      ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2)
+      ctx.arc(p.x, p.y, pulse, 0, Math.PI * 2)
       ctx.fill()
     }
     ctx.shadowBlur = 0

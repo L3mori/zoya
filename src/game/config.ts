@@ -5,6 +5,7 @@ export type PickupKind = 'apple' | 'gold' | 'gem' | 'mega' | 'block'
 export type UpgradeId = 'start' | 'boost' | 'magnet' | 'shield'
 export type AiPersonality = 'snack' | 'timid' | 'hunter' | 'brute'
 export type MissionKind = 'eatSmall' | 'gems' | 'slime' | 'chest'
+export type RunPhase = 'early' | 'mid' | 'late'
 
 export const ARENA = 56
 export const AI_COUNT = 18
@@ -116,4 +117,10 @@ export function aiStartSize(personality: AiPersonality, index: number): number {
   if (personality === 'timid') return 8 + (index % 4)
   if (personality === 'hunter') return 12 + (index % 5)
   return 16 + (index % 5) * 1.4
+}
+
+export function runPhaseFor(time: number, size: number): RunPhase {
+  if (time < 26 && size < 18) return 'early'
+  if (time < 72 && size < 32) return 'mid'
+  return 'late'
 }

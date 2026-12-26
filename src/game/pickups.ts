@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { PickupKind, PowerId } from './config'
-import { ARENA, POWERS } from './config'
+import { ARENA, POWERS, type RunPhase } from './config'
 import { glow, lambert, solid, texApple, texGem, texGold, texIcon } from './textures'
 
 const BOX = new THREE.BoxGeometry(1, 1, 1)
@@ -40,6 +40,10 @@ export class PickupField {
   powers: PowerPickup[] = []
   group = new THREE.Group()
   private meshes: Record<PickupKind, THREE.InstancedMesh>
+  private powerRate = 0.08
+  private gemFloor = 8
+  private megaFloor = 3
+  private powersOn = true
 
   constructor() {
     this.meshes = {
@@ -72,13 +76,40 @@ export class PickupField {
     }
   }
 
-  reset(): void {
+  reset(early = false): void {
     this.items = []
+    this.setPace(early ? 'early' : 'late')
     for (let i = 0; i < 40; i++) this.spawn('apple')
     for (let i = 0; i < 10; i++) this.spawn('gold')
-    for (let i = 0; i < 12; i++) this.spawn('gem')
-    for (let i = 0; i < 4; i++) this.spawn('mega')
-    for (const power of this.powers) this.placePower(power)
+    for (let i = 0; i < (early ? 18 : 12); i++) this.spawn('gem')
+    for (let i = 0; i < (early ? 1 : 4); i++) this.spawn('mega')
+    for (const power of this.powers) {
+      if (early) {
+        power.alive = false
+        power.mesh.visible = false
+      } else this.placePower(power)
+    }
+  }
+
+  setPace(phase: RunPhase): void {
+    if (phase === 'early') {
+      this.powerRate = 0
+      this.gemFloor = 12
+      this.megaFloor = 1
+      this.powersOn = false
+      for (const power of this.powers) {
+        power.alive = false
+        power.mesh.visible = false
+      }
+      return
+    }
+    this.powersOn = true
+    this.powerRate = phase === 'late' ? 0.14 : 0.11
+    this.gemFloor = phase === 'late' ? 10 : 9
+    this.megaFloor = phase === 'late' ? 5 : 3
+    for (const power of this.powers) {
+      if (!power.alive) this.placePower(power)
+    }
   }
 
   spawn(kind: PickupKind, x?: number, z?: number, value?: number): void {
@@ -143,10 +174,12 @@ export class PickupField {
     this.sync()
     if (this.items.filter((item) => item.alive && item.kind === 'apple').length < 26) this.spawn('apple')
     if (this.items.filter((item) => item.alive && item.kind === 'gold').length < 6) this.spawn('gold')
-    if (this.items.filter((item) => item.alive && item.kind === 'gem').length < 8) this.spawn('gem')
-    if (this.items.filter((item) => item.alive && item.kind === 'mega').length < 3) this.spawn('mega')
-    for (const power of this.powers) {
-      if (!power.alive && Math.random() < dt * 0.08) this.placePower(power)
+    if (this.items.filter((item) => item.alive && item.kind === 'gem').length < this.gemFloor) this.spawn('gem')
+    if (this.items.filter((item) => item.alive && item.kind === 'mega').length < this.megaFloor) this.spawn('mega')
+    if (this.powersOn) {
+      for (const power of this.powers) {
+        if (!power.alive && Math.random() < dt * this.powerRate) this.placePower(power)
+      }
     }
     if (this.items.length > 280) this.items = this.items.filter((item) => item.alive)
   }
