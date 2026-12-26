@@ -1,15 +1,19 @@
 export type BiomeId = 'meadow' | 'snow' | 'candy'
 export type SkinId = 'axolotl' | 'bee' | 'rainbow' | 'dragon' | 'emerald' | 'bunny'
-export type PowerId = 'speed' | 'magnet' | 'shield' | 'growth'
-export type PickupKind = 'apple' | 'gold' | 'gem' | 'block'
+export type PowerId = 'turbo' | 'magnet' | 'shield' | 'fever'
+export type PickupKind = 'apple' | 'gold' | 'gem' | 'mega' | 'block'
 export type UpgradeId = 'start' | 'boost' | 'magnet' | 'shield'
-export type AiPersonality = 'timid' | 'hunter' | 'brute'
+export type AiPersonality = 'snack' | 'timid' | 'hunter' | 'brute'
 export type MissionKind = 'eatSmall' | 'gems' | 'slime' | 'chest'
+export type RunPhase = 'early' | 'mid' | 'late'
 
-export const ARENA = 28
-export const AI_COUNT = 12
+export const ARENA = 56
+export const AI_COUNT = 18
 export const START_SIZE = 10
 export const MAX_SEGMENTS = 46
+export const SNAKE_SCALE = 0.66
+export const FEVER_DURATION = 7
+export const FEVER_FILL = 1
 
 export const BIOMES: {
   id: BiomeId
@@ -39,16 +43,17 @@ export const SKINS: {
 ]
 
 export const POWERS: Record<PowerId, { name: string; color: number; duration: number; icon: string }> = {
-  speed: { name: 'Przyspieszenie', color: 0x4fc3f7, duration: 7, icon: '⚡' },
+  turbo: { name: 'Turbo', color: 0x4fc3f7, duration: 4.5, icon: '⚡' },
   magnet: { name: 'Magnes', color: 0xff8a3d, duration: 8, icon: '🧲' },
-  shield: { name: 'Gwiezdna Tarcza', color: 0xffe066, duration: 8, icon: '🛡️' },
-  growth: { name: 'Podwójny wzrost', color: 0xc77dff, duration: 9, icon: '✨' },
+  shield: { name: 'Bańka', color: 0x9be7ff, duration: 8, icon: '🛡️' },
+  fever: { name: 'Tęcza', color: 0xff6b9a, duration: 7, icon: '⭐' },
 }
 
 export const AI_NAMES = [
   'Pikuś', 'Misia', 'Fasolka', 'Lila', 'Słonko', 'Kokosik',
   'Nutka', 'Brzoskwinka', 'Jagódka', 'Bąbelek', 'Klonik', 'Zygzak',
-  'Kropeczka', 'Kamyk',
+  'Kropeczka', 'Kamyk', 'Groszek', 'Malinka', 'Ptyś', 'Iskierka',
+  'Tuptuś', 'Chmurka',
 ]
 
 export const AI_SKINS: SkinId[] = ['axolotl', 'bee', 'rainbow', 'dragon', 'emerald', 'bunny']
@@ -98,4 +103,24 @@ export function evolutionIndex(size: number): number {
     if (size >= EVOLUTIONS[i].min) index = i
   }
   return index
+}
+
+export function aiPersonality(index: number): AiPersonality {
+  if (index < 8) return 'snack'
+  if (index < 13) return 'timid'
+  if (index < 16) return 'hunter'
+  return 'brute'
+}
+
+export function aiStartSize(personality: AiPersonality, index: number): number {
+  if (personality === 'snack') return 5 + (index % 3)
+  if (personality === 'timid') return 8 + (index % 4)
+  if (personality === 'hunter') return 12 + (index % 5)
+  return 16 + (index % 5) * 1.4
+}
+
+export function runPhaseFor(time: number, size: number): RunPhase {
+  if (time < 26 && size < 18) return 'early'
+  if (time < 72 && size < 32) return 'mid'
+  return 'late'
 }

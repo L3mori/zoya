@@ -1,4 +1,21 @@
-type SoundName = 'eat' | 'gem' | 'chomp' | 'power' | 'boost' | 'hurt' | 'click' | 'unlock' | 'mission' | 'hop' | 'chest' | 'boss'
+type SoundName =
+  | 'eat'
+  | 'gem'
+  | 'chomp'
+  | 'power'
+  | 'boost'
+  | 'hurt'
+  | 'click'
+  | 'unlock'
+  | 'mission'
+  | 'hop'
+  | 'chest'
+  | 'boss'
+  | 'whoosh'
+  | 'fever'
+  | 'ping'
+
+const PENTA = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51]
 
 export class GameAudio {
   private ctx: AudioContext | null = null
@@ -50,9 +67,23 @@ export class GameAudio {
     else if (name === 'chest') {
       this.tone(ctx, now, 523, 0.08, 'triangle', 0.07)
       this.tone(ctx, now + 0.07, 784, 0.12, 'sine', 0.07)
+      this.tone(ctx, now + 0.14, 1046, 0.14, 'sine', 0.06)
     } else if (name === 'boss') {
-      this.tone(ctx, now, 196, 0.16, 'triangle', 0.06)
-      this.tone(ctx, now + 0.12, 247, 0.18, 'triangle', 0.06)
+      this.tone(ctx, now, 523, 0.1, 'sine', 0.07)
+      this.tone(ctx, now + 0.1, 659, 0.1, 'sine', 0.07)
+      this.tone(ctx, now + 0.2, 784, 0.12, 'sine', 0.07)
+      this.tone(ctx, now + 0.32, 1046, 0.18, 'triangle', 0.06)
+    } else if (name === 'ping') {
+      this.tone(ctx, now, 988, 0.08, 'sine', 0.06)
+      this.tone(ctx, now + 0.08, 1318, 0.12, 'sine', 0.05)
+    } else if (name === 'whoosh') {
+      this.tone(ctx, now, 240, 0.16, 'sawtooth', 0.025)
+      this.tone(ctx, now + 0.04, 520, 0.12, 'sine', 0.05)
+    } else if (name === 'fever') {
+      this.tone(ctx, now, 659, 0.1, 'sine', 0.07)
+      this.tone(ctx, now + 0.08, 784, 0.1, 'sine', 0.07)
+      this.tone(ctx, now + 0.16, 988, 0.12, 'sine', 0.07)
+      this.tone(ctx, now + 0.26, 1318, 0.18, 'sine', 0.08)
     }
   }
 
@@ -61,7 +92,18 @@ export class GameAudio {
     this.unlock()
     const ctx = this.ctx
     if (!ctx) return
-    this.tone(ctx, ctx.currentTime, 520 + Math.min(8, step) * 55, 0.08, 'sine', 0.07)
+    const freq = PENTA[Math.min(PENTA.length - 1, Math.max(0, step - 1))]
+    this.tone(ctx, ctx.currentTime, freq, 0.1, 'sine', 0.075)
+    this.tone(ctx, ctx.currentTime + 0.04, freq * 1.5, 0.08, 'triangle', 0.03)
+  }
+
+  playFeverTick(): void {
+    if (this.muted) return
+    this.unlock()
+    const ctx = this.ctx
+    if (!ctx) return
+    const freq = PENTA[Math.floor(Math.random() * PENTA.length)]
+    this.tone(ctx, ctx.currentTime, freq, 0.07, 'sine', 0.04)
   }
 
   private tone(
