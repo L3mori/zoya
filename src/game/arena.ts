@@ -31,6 +31,7 @@ export class ArenaToys {
   chests: Chest[] = []
   pads: SlimePad[] = []
   rings: BoostRing[] = []
+  persist = false
 
   constructor() {
     const chestMat = lambert(texGold())
@@ -90,6 +91,7 @@ export class ArenaToys {
   }
 
   reset(early = false): void {
+    this.persist = false
     for (const chest of this.chests) {
       if (early) this.hideChest(chest)
       else this.placeChest(chest)
@@ -101,6 +103,63 @@ export class ArenaToys {
     for (const ring of this.rings) {
       if (early) this.hideRing(ring)
       else this.placeRing(ring)
+    }
+  }
+
+  hideAll(): void {
+    this.persist = true
+    for (const chest of this.chests) this.hideChest(chest)
+    for (const pad of this.pads) this.hidePad(pad)
+    for (const ring of this.rings) this.hideRing(ring)
+  }
+
+  placeChestsAt(spots: { x: number; z: number }[]): void {
+    this.persist = true
+    for (let i = 0; i < this.chests.length; i++) {
+      const chest = this.chests[i]
+      const spot = spots[i]
+      if (!spot) {
+        this.hideChest(chest)
+        continue
+      }
+      chest.x = spot.x
+      chest.z = spot.z
+      chest.alive = true
+      chest.fresh = 2.4
+      chest.group.visible = true
+      chest.group.scale.setScalar(1)
+    }
+  }
+
+  placePadsAt(spots: { x: number; z: number }[]): void {
+    this.persist = true
+    for (let i = 0; i < this.pads.length; i++) {
+      const pad = this.pads[i]
+      const spot = spots[i]
+      if (!spot) {
+        this.hidePad(pad)
+        continue
+      }
+      pad.x = spot.x
+      pad.z = spot.z
+      pad.cool = 0
+      pad.mesh.visible = true
+    }
+  }
+
+  placeBoostRingsAt(spots: { x: number; z: number }[]): void {
+    this.persist = true
+    for (let i = 0; i < this.rings.length; i++) {
+      const ring = this.rings[i]
+      const spot = spots[i]
+      if (!spot) {
+        this.hideRing(ring)
+        continue
+      }
+      ring.x = spot.x
+      ring.z = spot.z
+      ring.cool = 0
+      ring.mesh.visible = true
     }
   }
 
@@ -130,7 +189,7 @@ export class ArenaToys {
       chest.fresh = Math.max(0, chest.fresh - dt)
       if (!chest.alive) {
         chest.group.visible = false
-        if (toysOn && Math.random() < dt * 0.05) this.placeChest(chest)
+        if (toysOn && !this.persist && Math.random() < dt * 0.05) this.placeChest(chest)
         continue
       }
       chest.group.visible = true

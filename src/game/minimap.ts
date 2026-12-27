@@ -26,6 +26,7 @@ export class Minimap {
     chests: MinimapBlip[],
     boss: MinimapBlip | null,
     chestPulse = 0,
+    extras: { rings?: MinimapBlip[]; hearts?: MinimapBlip[]; sleeper?: MinimapBlip | null } = {},
   ): void {
     const ctx = this.ctx
     const w = this.canvas.width
@@ -62,6 +63,29 @@ export class Minimap {
       ctx.fill()
     }
     ctx.shadowBlur = 0
+
+    for (const ring of extras.rings ?? []) {
+      const p = toMap(ring.x, ring.z)
+      ctx.strokeStyle = '#ffe066'
+      ctx.lineWidth = 2.4
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, 5, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+    for (const heart of extras.hearts ?? []) {
+      const p = toMap(heart.x, heart.z)
+      ctx.fillStyle = '#ff6fa3'
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, 3.6, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    if (extras.sleeper) {
+      const p = toMap(extras.sleeper.x, extras.sleeper.z)
+      ctx.font = '13px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('😴', p.x, p.y)
+    }
 
     if (boss) {
       const p = toMap(boss.x, boss.z)
