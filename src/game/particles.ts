@@ -72,8 +72,10 @@ export class Particles {
 
   update(dt: number): void {
     let n = 0
+    let any = false
     for (const bit of this.bits) {
       if (!bit.alive) continue
+      any = true
       bit.life -= dt
       if (bit.life <= 0) {
         bit.alive = false
@@ -91,6 +93,7 @@ export class Particles {
       this.mesh.setColorAt(n, _c.set(bit.color))
       n += 1
     }
+    if (!any && this.mesh.count === 0) return
     this.mesh.count = n
     this.mesh.instanceMatrix.needsUpdate = true
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true

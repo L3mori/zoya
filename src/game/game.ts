@@ -49,14 +49,16 @@ import { Minimap } from './minimap'
 import { Particles } from './particles'
 import { PickupField } from './pickups'
 import { LevelProps, heartSpots, ringPath } from './props'
+import { el } from './dom'
+import { Hud } from './hud'
+import { clamp, distSq, hex, wrapAngle } from './math'
 import { Snake } from './snake'
 import { SteerGuide } from './steer'
 import { loadSave, writeSave, type SaveData } from './storage'
-import { buildWorld, disposeWorld, type WorldHandle } from './world'
+import { buildWorld, resetWorldMotion, type WorldHandle } from './world'
 
 type Mode = 'home' | 'map' | 'brief' | 'play' | 'pause' | 'over' | 'win' | 'fail'
 
-const _proj = new THREE.Vector3()
 const STEER_DEADZONE = 1.42
 const STEER_SMOOTH = 34
 const PLAYER_SPEED = 5.9
@@ -65,16 +67,6 @@ const PLAYER_KEY_TURN_MAX = 3.15
 const TURN_DAMP = 15.5
 const TURN_FULL_ANGLE = Math.PI * 0.5
 const BOOST_MULT = 1.58
-
-function el<T extends HTMLElement>(id: string): T {
-  const node = document.getElementById(id)
-  if (!node) throw new Error(`Missing #${id}`)
-  return node as T
-}
-
-function hex(color: number): string {
-  return `#${color.toString(16).padStart(6, '0')}`
-}
 
 export class Game {
   private renderer: THREE.WebGLRenderer
@@ -124,6 +116,7 @@ export class Game {
   private ndc = new THREE.Vector2()
   private ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
   private hit = new THREE.Vector3()
+  private groundTarget = { x: 0, z: 0 }
   private lastComboShown = 1
   private steerSmooth: { x: number; z: number } | null = null
   private steerOmega = 0
@@ -140,6 +133,14 @@ export class Game {
   private sleeper: Snake | null = null
   private adventureOver = false
   private lastUnlockIcons = ''
+  private now = 0
+  private biomeId: BiomeId | null = null
+  private worlds = new Map<BiomeId, WorldHandle>()
+  private living: Snake[] = []
+  private chestBlips: { x: number; z: number }[] = []
+  private ringBlips: { x: number; z: number }[] = []
+  private heartBlips: { x: number; z: number }[] = []
+  private hud = new Hud()
 
   constructor() {
     this.canvas = el<HTMLCanvasElement>('view')
@@ -377,11 +378,28 @@ export class Game {
   }
 
   private applyBiome(id: BiomeId): void {
-    if (this.world) disposeWorld(this.world, this.scene)
-    this.world = buildWorld(id)
-    this.scene.add(this.world.group)
-    this.scene.background = new THREE.Color(this.world.sky)
-    this.scene.fog = new THREE.Fog(this.world.fog, this.world.fogNear, this.world.fogFar)
+    if (this.world && this.biomeId === id) {
+      resetWorldMotion(this.world)
+      this.tintBiome(id)
+      return
+    }
+    if (this.world) this.scene.remove(this.world.group)
+    let world = this.worlds.get(id)
+    if (!world) {
+      world = buildWorld(id)
+      this.worlds.set(id, world)
+    } else {
+      resetWorldMotion(world)
+    }
+    this.world = world
+    this.biomeId = id
+    this.scene.add(world.group)
+    this.scene.background = new THREE.Color(world.sky)
+    this.scene.fog = new THREE.Fog(world.fog, world.fogNear, world.fogFar)
+    this.tintBiome(id)
+  }
+
+  private tintBiome(id: BiomeId): void {
     this.hemi.groundColor = new THREE.Color(id === 'snow' ? 0xddeeff : id === 'candy' ? 0xffc1dc : 0x88aa66)
     this.hemi.color = new THREE.Color(id === 'snow' ? 0xf4fbff : id === 'candy' ? 0xffe6f5 : 0xfff6ea)
   }
@@ -598,8 +616,7 @@ export class Game {
     this.bossDrop = 0.4
     this.audio.play('boss')
     this.floatBadge(level.icon)
-    el('boss-banner').hidden = false
-    el('boss-banner').textContent = level.icon
+    this.hud.showBoss(level.icon)
     this.spawnAdventureAi(level)
   }
 
@@ -806,6 +823,7 @@ export class Game {
   private loop = (now: number): void => {
     const dt = Math.min(0.05, (now - this.last) / 1000)
     this.last = now
+    this.now = now
     this.update(dt)
     this.renderer.render(this.scene, this.camera)
     requestAnimationFrame(this.loop)
@@ -826,9 +844,9 @@ export class Game {
     if (liveWorld) {
       const magnetTarget = playing && this.player ? this.player : null
       const range = this.magnetRange()
-      this.pickups.update(dt, magnetTarget && (this.powers.magnet > 0 || this.feverTime > 0 || range > 1.5) ? magnetTarget : null, Math.max(range, this.powers.magnet > 0 || this.feverTime > 0 ? 9 : 0))
-      this.toys.update(dt, this.adventure ? true : this.mode !== 'play' || this.phase !== 'early')
-      this.props.update(dt, this.ringsPassed)
+      this.pickups.update(dt, magnetTarget && (this.powers.magnet > 0 || this.feverTime > 0 || range > 1.5) ? magnetTarget : null, Math.max(range, this.powers.magnet > 0 || this.feverTime > 0 ? 9 : 0), this.now)
+      this.toys.update(dt, this.adventure ? true : this.mode !== 'play' || this.phase !== 'early', this.now)
+      this.props.update(dt, this.ringsPassed, this.now)
       this.particles.update(dt)
       this.stepSnakes(dt, playing)
       this.resolveCollisions(playing)
@@ -862,10 +880,9 @@ export class Game {
     const hit = this.raycaster.ray.intersectPlane(this.ground, this.hit)
     if (!hit) return null
     const limit = ARENA - 0.6
-    return {
-      x: Math.max(-limit, Math.min(limit, hit.x)),
-      z: Math.max(-limit, Math.min(limit, hit.z)),
-    }
+    this.groundTarget.x = clamp(hit.x, -limit, limit)
+    this.groundTarget.z = clamp(hit.z, -limit, limit)
+    return this.groundTarget
   }
 
   private fingerTarget(): { x: number; z: number } | null {
@@ -895,12 +912,6 @@ export class Game {
     return this.steerSmooth
   }
 
-  private wrapAngle(diff: number): number {
-    while (diff > Math.PI) diff -= Math.PI * 2
-    while (diff < -Math.PI) diff += Math.PI * 2
-    return diff
-  }
-
   private turnGain(absDiff: number): number {
     const t = Math.min(1, absDiff / TURN_FULL_ANGLE)
     const eased = t * t * (3 - 2 * t)
@@ -908,7 +919,7 @@ export class Game {
   }
 
   private steerToward(snake: Snake, desired: number, dt: number, maxRate: number): void {
-    const diff = this.wrapAngle(desired - snake.heading)
+    const diff = wrapAngle(desired - snake.heading)
     const desiredOmega = Math.sign(diff) * maxRate * this.turnGain(Math.abs(diff))
     const damp = 1 - Math.exp(-TURN_DAMP * dt)
     this.steerOmega += (desiredOmega - this.steerOmega) * damp
@@ -957,7 +968,7 @@ export class Game {
       }
       if (snake.asleep) {
         snake.boosting = false
-        snake.update(dt, 0, ARENA, 1)
+        snake.update(dt, 0, ARENA, 1, this.now)
         continue
       }
       if (snake.isPlayer && playing) {
@@ -1009,7 +1020,7 @@ export class Game {
       if (snake.isPlayer && this.powers.turbo > 0) speed *= 1.4
       if (snake.isPlayer && this.padBoost > 0) speed *= 1.38
       if (snake.isPlayer && this.feverTime > 0) speed *= 1.08
-      snake.update(dt, speed, ARENA, snake.isPlayer ? BOOST_MULT : 1.55)
+      snake.update(dt, speed, ARENA, snake.isPlayer ? BOOST_MULT : 1.55, this.now)
     }
     if (playing) {
       for (const key of Object.keys(this.powers) as PowerId[]) {
@@ -1061,11 +1072,11 @@ export class Game {
           targetZ = this.player.z
         }
       } else if (this.phase === 'late' && (snake.personality === 'hunter' || snake.personality === 'brute')) {
-        let best = 999
+        let best = 18 * 18
         for (const item of this.pickups.items) {
           if (!item.alive) continue
-          const d = Math.hypot(item.x - snake.x, item.z - snake.z)
-          if (d < best && d < 18) {
+          const d = distSq(item.x, item.z, snake.x, snake.z)
+          if (d < best) {
             best = d
             targetX = item.x
             targetZ = item.z
@@ -1073,19 +1084,19 @@ export class Game {
         }
         for (const chest of this.toys.chests) {
           if (!chest.alive) continue
-          const d = Math.hypot(chest.x - snake.x, chest.z - snake.z)
-          if (d < best && d < 18) {
+          const d = distSq(chest.x, chest.z, snake.x, snake.z)
+          if (d < best) {
             best = d
             targetX = chest.x
             targetZ = chest.z
           }
         }
       } else if (snake.personality === 'hunter' || snake.personality === 'snack') {
-        let best = 999
+        let best = 16 * 16
         for (const item of this.pickups.items) {
           if (!item.alive) continue
-          const d = Math.hypot(item.x - snake.x, item.z - snake.z)
-          if (d < best && d < 16) {
+          const d = distSq(item.x, item.z, snake.x, snake.z)
+          if (d < best) {
             best = d
             targetX = item.x
             targetZ = item.z
@@ -1094,8 +1105,8 @@ export class Game {
         if (snake.personality === 'hunter') {
           for (const chest of this.toys.chests) {
             if (!chest.alive) continue
-            const d = Math.hypot(chest.x - snake.x, chest.z - snake.z)
-            if (d < best && d < 16) {
+            const d = distSq(chest.x, chest.z, snake.x, snake.z)
+            if (d < best) {
               best = d
               targetX = chest.x
               targetZ = chest.z
@@ -1107,24 +1118,25 @@ export class Game {
       const threat = this.player?.alive ? this.player : null
       for (const other of this.snakes) {
         if (!other.alive || other === snake) continue
-        const d = Math.hypot(other.x - snake.x, other.z - snake.z)
-        const scary = other.size > snake.size + 1 && d < (snake.personality === 'timid' || snake.personality === 'snack' ? 9 : 6)
+        const d = distSq(other.x, other.z, snake.x, snake.z)
+        const scareR = snake.personality === 'timid' || snake.personality === 'snack' ? 9 : 6
+        const scary = other.size > snake.size + 1 && d < scareR * scareR
         const earlyCalm = (this.phase === 'early' && this.mode === 'play' && !this.adventure) || Boolean(this.adventure && this.adventure.world === 'meadow')
-        if (!earlyCalm && (scary || ((snake.personality === 'timid' || snake.personality === 'snack') && threat && threat.size > snake.size + 1 && Math.hypot(threat.x - snake.x, threat.z - snake.z) < 9))) {
+        if (!earlyCalm && (scary || ((snake.personality === 'timid' || snake.personality === 'snack') && threat && threat.size > snake.size + 1 && distSq(threat.x, threat.z, snake.x, snake.z) < 81))) {
           const from = scary ? other : threat
           if (from) {
             targetX = snake.x - (from.x - snake.x)
             targetZ = snake.z - (from.z - snake.z)
           }
-        } else if (!earlyCalm && snake.personality !== 'timid' && snake.personality !== 'snack' && other.size + 1 < snake.size && d < 8 && Math.random() < 0.4) {
+        } else if (!earlyCalm && snake.personality !== 'timid' && snake.personality !== 'snack' && other.size + 1 < snake.size && d < 64 && Math.random() < 0.4) {
           targetX = other.x
           targetZ = other.z
         }
       }
 
       if ((snake.personality === 'brute' || snake.isBoss) && this.player?.alive && !(this.phase === 'early' && this.mode === 'play' && !this.adventure) && !(this.adventure?.world === 'meadow' && this.adventure.kind !== 'boss')) {
-        const d = Math.hypot(this.player.x - snake.x, this.player.z - snake.z)
-        if (d < 8 && snake.telegraph <= 0 && snake.size > this.player.size) {
+        const d = distSq(this.player.x, this.player.z, snake.x, snake.z)
+        if (d < 64 && snake.telegraph <= 0 && snake.size > this.player.size) {
           snake.telegraph = 0.7
           snake.think = 0.7
         }
@@ -1141,7 +1153,8 @@ export class Game {
       if (!snake.alive) continue
       for (const item of this.pickups.items) {
         if (!item.alive) continue
-        if (Math.hypot(item.x - snake.x, item.z - snake.z) < snake.radius + reach) {
+        const eatR = snake.radius + reach
+        if (distSq(item.x, item.z, snake.x, snake.z) < eatR * eatR) {
           item.alive = false
           const comboMult = snake.isPlayer ? this.comboMultiplier() : 1
           const feverMult = snake.isPlayer && this.feverTime > 0 ? 2 : 1
@@ -1176,7 +1189,8 @@ export class Game {
       if (snake.isPlayer) {
         for (const power of this.pickups.powers) {
           if (!power.alive) continue
-          if (Math.hypot(power.x - snake.x, power.z - snake.z) < snake.radius + 0.75) {
+          const powerR = snake.radius + 0.75
+          if (distSq(power.x, power.z, snake.x, snake.z) < powerR * powerR) {
             power.alive = false
             this.grantPower(power.id)
             this.particles.burst(power.x, 0.8, power.z, POWERS[power.id].color, 16)
@@ -1232,7 +1246,7 @@ export class Game {
     if (this.phase === 'early' && !this.adventure) return
     for (const pad of this.toys.pads) {
       if (pad.cool > 0) continue
-      if (Math.hypot(pad.x - player.x, pad.z - player.z) < 1.2 && player.launchHop()) {
+      if (distSq(pad.x, pad.z, player.x, player.z) < 1.44 && player.launchHop()) {
         pad.cool = 0.7
         this.audio.play('hop')
         this.particles.burst(pad.x, 0.4, pad.z, 0x7dff6a, 10)
@@ -1243,7 +1257,7 @@ export class Game {
     }
     for (const ring of this.toys.rings) {
       if (ring.cool > 0) continue
-      if (Math.hypot(ring.x - player.x, ring.z - player.z) < 1.25) {
+      if (distSq(ring.x, ring.z, player.x, player.z) < 1.5625) {
         ring.cool = 1.4
         this.padBoost = 1.15
         this.audio.play('whoosh')
@@ -1253,7 +1267,8 @@ export class Game {
     }
     for (const chest of this.toys.chests) {
       if (!chest.alive) continue
-      if (Math.hypot(chest.x - player.x, chest.z - player.z) < player.radius + 0.95) {
+      const chestR = player.radius + 0.95
+      if (distSq(chest.x, chest.z, player.x, player.z) < chestR * chestR) {
         chest.alive = false
         chest.group.visible = false
         this.pickups.burst(chest.x, chest.z, 16, true)
@@ -1432,7 +1447,7 @@ export class Game {
     this.floatBadge('👑')
     this.floatBadge('💖')
     this.particles.confetti(boss.x, 1.2, boss.z, 16)
-    el('boss-banner').hidden = false
+    this.hud.showBoss()
   }
 
   private defeatBoss(boss: Snake): void {
@@ -1449,7 +1464,7 @@ export class Game {
     this.audio.play('mission')
     this.floatBadge('👑', boss.x, boss.z)
     this.floatBadge(`+${reward}`, boss.x, boss.z)
-    el('boss-banner').hidden = true
+    this.hud.hideBoss()
     this.boss = null
     this.bossCooldown = 26
     this.camPunch = 0.24
@@ -1522,49 +1537,27 @@ export class Game {
     el('over-size').textContent = String(size)
     el('over-gems').textContent = String(this.roundGems)
     el('over-best').textContent = String(this.save.best)
-    el('boss-banner').hidden = true
+    this.hud.hideBoss()
     this.setMode('over')
     this.syncHome()
   }
 
   private rankSnakes(): void {
-    const living = this.snakes.filter((snake) => snake.alive).sort((a, b) => b.size - a.size)
-    living.forEach((snake, index) => {
-      snake.rank = index + 1
-    })
+    this.living.length = 0
+    for (const snake of this.snakes) {
+      if (snake.alive) this.living.push(snake)
+    }
+    this.living.sort((a, b) => b.size - a.size)
+    for (let i = 0; i < this.living.length; i++) this.living[i].rank = i + 1
   }
 
   private floatBadge(text: string, x?: number, z?: number): void {
-    const layer = el('float-layer')
-    const node = document.createElement('div')
-    node.className = 'float-badge'
-    node.textContent = text
-    let left = window.innerWidth * 0.5
-    let top = window.innerHeight * 0.38
-    if (x !== undefined && z !== undefined) {
-      const screen = this.project(x, 1.4, z)
-      if (screen) {
-        left = screen.x
-        top = screen.y
-      }
-    } else if (this.player) {
-      const screen = this.project(this.player.x, 1.6 + this.player.hopY, this.player.z)
-      if (screen) {
-        left = screen.x
-        top = screen.y
-      }
-    }
-    node.style.left = `${left}px`
-    node.style.top = `${top}px`
-    layer.appendChild(node)
-    window.setTimeout(() => node.remove(), 1000)
+    this.hud.floatBadge(text, this.camera, this.player, x, z)
   }
 
   private updateCamera(dt: number, playing: boolean): void {
     if (playing && this.player?.alive) {
-      let yawDiff = this.player.heading - this.camYaw
-      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2
-      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2
+      const yawDiff = wrapAngle(this.player.heading - this.camYaw)
       this.camYaw += yawDiff * Math.min(1, dt * 5.2)
       const grow = Math.min(1, Math.max(0, (this.player.size - 10) / 40))
       const dist = 12.4 + grow * 4.2
@@ -1586,105 +1579,56 @@ export class Game {
   }
 
   private updateHud(): void {
-    if (this.mode !== 'play' && this.mode !== 'pause') return
-    const size = Math.floor(this.player?.size ?? 0)
-    el('hud-size').textContent = String(size)
-    el('hud-gems').textContent = String(this.save.gems)
-    el('tier-pill').textContent = evolutionFor(this.player?.size ?? 0).icon
-    el<HTMLButtonElement>('boost-btn').style.setProperty('--energy', this.energy.toFixed(3))
-    const active = (Object.keys(this.powers) as PowerId[]).find((id) => this.powers[id] > 0)
-    const pill = el('power-pill')
-    if (this.feverTime > 0) {
-      pill.hidden = false
-      pill.textContent = '🌈'
-    } else if (active) {
-      pill.hidden = false
-      pill.textContent = POWERS[active].icon
-    } else pill.hidden = true
-    const combo = el('combo')
-    const mult = this.comboMultiplier()
-    if (mult > 1) {
-      combo.hidden = false
-      combo.textContent = `x${mult}`
-    } else combo.hidden = true
-    const mission = MISSIONS[this.missionIndex % MISSIONS.length]
-    if (this.adventure) {
-      const goal = this.adventure.kind === 'grow' ? this.adventure.goal : this.adventure.goal
-      const progress = this.adventure.kind === 'grow' ? Math.min(goal, Math.floor(this.player?.size ?? 0)) : this.goalProgress
-      el('mission').hidden = false
-      el('mission-icon').textContent = this.adventure.icon
-      el('mission-progress').textContent = `${progress}/${goal}`
-      el('mission-fill').style.width = `${Math.min(100, (progress / goal) * 100)}%`
-      this.renderGoalPips(progress, goal)
-      const timer = el('timer-pill')
-      if (this.adventure.timeLimit > 0) {
-        const left = Math.max(0, Math.ceil(this.adventure.timeLimit - this.runTime))
-        timer.hidden = false
-        el('timer-value').textContent = String(left)
-        timer.classList.toggle('hot', left <= 8)
-      } else timer.hidden = true
-    } else {
-      el('mission').hidden = false
-      el('goal-pips').hidden = true
-      el('timer-pill').hidden = true
-      el('mission-icon').textContent = mission.icon
-      el('mission-progress').textContent = `${this.missionProgress}/${mission.goal}`
-      el('mission-fill').style.width = `${(this.missionProgress / mission.goal) * 100}%`
-    }
-    el('boss-banner').hidden = !(this.boss?.alive) || this.adventure?.kind === 'sneak'
-    const feverFill = el('fever-fill')
-    feverFill.style.width = `${(this.feverTime > 0 ? this.feverTime / FEVER_DURATION : this.fever) * 100}%`
-    el('fever').classList.toggle('hot', this.feverTime > 0)
+    this.hud.update({
+      playing: this.mode === 'play',
+      paused: this.mode === 'pause',
+      player: this.player,
+      gems: this.save.gems,
+      energy: this.energy,
+      powers: this.powers,
+      feverTime: this.feverTime,
+      fever: this.fever,
+      comboMult: this.comboMultiplier(),
+      missionIndex: this.missionIndex,
+      missionProgress: this.missionProgress,
+      adventure: this.adventure,
+      goalProgress: this.goalProgress,
+      runTime: this.runTime,
+      bossAlive: Boolean(this.boss?.alive),
+    })
   }
 
   private updateMinimap(playing: boolean): void {
     if (!playing && this.mode !== 'pause') return
-    const chests = this.toys.chests.filter((chest) => chest.alive).map((chest) => ({ x: chest.x, z: chest.z }))
+    this.chestBlips.length = 0
+    for (const chest of this.toys.chests) {
+      if (chest.alive) this.chestBlips.push(chest)
+    }
+    this.ringBlips.length = 0
+    for (const ring of this.props.rings) {
+      if (!ring.done) this.ringBlips.push(ring)
+    }
+    this.heartBlips.length = 0
+    for (const heart of this.props.hearts) {
+      if (heart.alive) this.heartBlips.push(heart)
+    }
     this.minimap.draw(
-      this.player?.alive ? { x: this.player.x, z: this.player.z } : null,
+      this.player?.alive ? this.player : null,
       this.player?.heading ?? 0,
-      chests,
-      this.boss?.alive && this.adventure?.kind !== 'sneak' ? { x: this.boss.x, z: this.boss.z } : null,
+      this.chestBlips,
+      this.boss?.alive && this.adventure?.kind !== 'sneak' ? this.boss : null,
       this.chestPing > 0 ? 1 : 0,
       {
-        rings: this.props.rings.filter((ring) => !ring.done).map((ring) => ({ x: ring.x, z: ring.z })),
-        hearts: this.props.hearts.filter((heart) => heart.alive).map((heart) => ({ x: heart.x, z: heart.z })),
-        sleeper: this.sleeper?.alive ? { x: this.sleeper.x, z: this.sleeper.z } : null,
+        rings: this.ringBlips,
+        hearts: this.heartBlips,
+        sleeper: this.sleeper?.alive ? this.sleeper : null,
       },
+      this.now,
     )
   }
 
   private updateTags(): void {
-    const playerSize = this.player?.size ?? 0
-    for (const snake of this.snakes) {
-      if (!snake.alive || snake.tag.hidden) {
-        snake.tag.style.display = 'none'
-        continue
-      }
-      const screen = this.project(snake.x, 1.35 + snake.hopY, snake.z)
-      if (!screen) {
-        snake.tag.style.display = 'none'
-        continue
-      }
-      snake.tag.style.display = 'block'
-      snake.tag.style.left = `${screen.x}px`
-      snake.tag.style.top = `${screen.y}px`
-      snake.tag.textContent = snake.asleep ? '💤' : snake.isBoss ? `👑 ${Math.floor(snake.size)}` : String(Math.floor(snake.size))
-      snake.tag.className = 'snake-tag'
-      if (snake.isPlayer) snake.tag.classList.add('you')
-      else if (snake.isBoss) snake.tag.classList.add('boss')
-      else if (this.player && snake.size + 0.4 < playerSize) snake.tag.classList.add('smaller')
-      else if (this.player && snake.size > playerSize + 0.4) snake.tag.classList.add('bigger')
-    }
-  }
-
-  private project(x: number, y: number, z: number): { x: number; y: number } | null {
-    _proj.set(x, y, z).project(this.camera)
-    if (_proj.z > 1) return null
-    return {
-      x: (_proj.x * 0.5 + 0.5) * window.innerWidth,
-      y: (-_proj.y * 0.5 + 0.5) * window.innerHeight,
-    }
+    this.hud.updateTags(this.snakes, this.player, this.camera)
   }
 
   private bumpAdventure(kind: LevelDef['kind'], amount: number): void {
@@ -1698,7 +1642,7 @@ export class Game {
     if (!this.adventure || this.adventureOver) return
     if (this.adventure.kind === 'rings') {
       const next = this.props.rings[this.ringsPassed]
-      if (next && Math.hypot(next.x - player.x, next.z - player.z) < 1.7) {
+      if (next && distSq(next.x, next.z, player.x, player.z) < 2.89) {
         next.done = true
         this.ringsPassed += 1
         this.audio.play('whoosh')
@@ -1710,7 +1654,8 @@ export class Game {
     if (this.adventure.kind === 'hearts') {
       for (const heart of this.props.hearts) {
         if (!heart.alive) continue
-        if (Math.hypot(heart.x - player.x, heart.z - player.z) < player.radius + 0.9) {
+        const heartR = player.radius + 0.9
+        if (distSq(heart.x, heart.z, player.x, player.z) < heartR * heartR) {
           heart.alive = false
           heart.group.visible = false
           this.heartsGot += 1
@@ -1735,7 +1680,7 @@ export class Game {
       return
     }
     if (this.sleeper?.alive) {
-      this.props.showSleeper(this.sleeper.x, this.sleeper.z, this.sleeper.asleep)
+      this.props.showSleeper(this.sleeper.x, this.sleeper.z, this.sleeper.asleep, this.now)
       const chest = this.toys.chests.find((entry) => entry.alive)
       if (chest) this.props.showBeacon(chest.x, chest.z, true)
       if (this.player?.alive) {
@@ -1754,7 +1699,7 @@ export class Game {
         }
       }
     } else {
-      this.props.showSleeper(0, 0, false)
+      this.props.showSleeper(0, 0, false, this.now)
       this.props.showBeacon(0, 0, false)
     }
     if (level.kind === 'boss' && this.boss?.alive) {
@@ -1768,24 +1713,6 @@ export class Game {
       if (level.world === 'candy' && Math.random() < dt * 0.35) this.boss.launchHop()
     }
     void dt
-  }
-
-  private renderGoalPips(progress: number, goal: number): void {
-    const row = el('goal-pips')
-    const level = this.adventure
-    if (!level) {
-      row.hidden = true
-      return
-    }
-    row.hidden = false
-    const count = Math.min(goal, 10)
-    const filled = Math.round((progress / goal) * count)
-    row.innerHTML = ''
-    for (let i = 0; i < count; i++) {
-      const pip = document.createElement('span')
-      pip.textContent = i < filled ? level.icon : '⚪'
-      row.appendChild(pip)
-    }
   }
 
   private winAdventure(): void {
@@ -1821,7 +1748,7 @@ export class Game {
       unlock.hidden = false
       unlock.textContent = this.lastUnlockIcons
     } else unlock.hidden = true
-    el('boss-banner').hidden = true
+    this.hud.hideBoss()
     this.setMode('win')
     this.syncHome()
   }
@@ -1830,7 +1757,7 @@ export class Game {
     if (!this.adventure || this.adventureOver) return
     this.adventureOver = true
     this.audio.play('hurt')
-    el('boss-banner').hidden = true
+    this.hud.hideBoss()
     this.setMode('fail')
   }
 

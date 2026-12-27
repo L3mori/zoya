@@ -4,11 +4,13 @@ import { ARENA, POWERS, type RunPhase } from './config'
 import { glow, lambert, solid, texApple, texGem, texGold, texIcon } from './textures'
 
 const BOX = new THREE.BoxGeometry(1, 1, 1)
+const KINDS: PickupKind[] = ['apple', 'gold', 'gem', 'mega', 'block']
 const _m = new THREE.Matrix4()
 const _p = new THREE.Vector3()
 const _q = new THREE.Quaternion()
 const _s = new THREE.Vector3()
 const _e = new THREE.Euler()
+const _c = new THREE.Color()
 
 export type Pickup = {
   kind: PickupKind
@@ -128,7 +130,10 @@ export class PickupField {
   }
 
   spawn(kind: PickupKind, x?: number, z?: number, value?: number): void {
-    const live = this.items.filter((item) => item.alive && item.kind === kind).length
+    let live = 0
+    for (const item of this.items) {
+      if (item.alive && item.kind === kind) live += 1
+    }
     if (live >= CAP[kind]) return
     const spot = x === undefined || z === undefined ? randomSpot() : { x, z }
     this.items.push({
@@ -162,10 +167,18 @@ export class PickupField {
     }
   }
 
-  update(dt: number, magnet: { x: number; z: number } | null, magnetRange = 8): void {
+  update(dt: number, magnet: { x: number; z: number } | null, magnetRange = 8, now = 0): void {
+    let apples = 0
+    let gold = 0
+    let gems = 0
+    let mega = 0
     for (const item of this.items) {
       if (!item.alive) continue
       item.spin += dt * 2.4
+      if (item.kind === 'apple') apples += 1
+      else if (item.kind === 'gold') gold += 1
+      else if (item.kind === 'gem') gems += 1
+      else if (item.kind === 'mega') mega += 1
       if (magnet) {
         const dx = magnet.x - item.x
         const dz = magnet.z - item.z
@@ -183,20 +196,20 @@ export class PickupField {
         continue
       }
       power.mesh.visible = true
-      power.mesh.position.set(power.x, 0.95 + Math.sin(performance.now() / 280) * 0.14, power.z)
+      power.mesh.position.set(power.x, 0.95 + Math.sin(now / 280) * 0.14, power.z)
       power.mesh.rotation.y += dt * 1.4
     }
-    this.sync()
-    if (this.items.filter((item) => item.alive && item.kind === 'apple').length < 26) this.spawn('apple')
-    if (this.items.filter((item) => item.alive && item.kind === 'gold').length < 6) this.spawn('gold')
-    if (this.items.filter((item) => item.alive && item.kind === 'gem').length < this.gemFloor) this.spawn('gem')
-    if (this.items.filter((item) => item.alive && item.kind === 'mega').length < this.megaFloor) this.spawn('mega')
+    this.sync(now)
+    if (apples < 26) this.spawn('apple')
+    if (gold < 6) this.spawn('gold')
+    if (gems < this.gemFloor) this.spawn('gem')
+    if (mega < this.megaFloor) this.spawn('mega')
     if (this.powersOn) {
       for (const power of this.powers) {
         if (!power.alive && Math.random() < dt * this.powerRate) this.placePower(power)
       }
     }
-    if (this.items.length > 280) this.items = this.items.filter((item) => item.alive)
+    if (this.items.length > 280) this.compact()
   }
 
   private placePower(power: PowerPickup): void {
@@ -206,25 +219,39 @@ export class PickupField {
     power.alive = true
   }
 
-  private sync(): void {
-    const buckets: Record<PickupKind, Pickup[]> = { apple: [], gold: [], gem: [], mega: [], block: [] }
-    for (const item of this.items) if (item.alive) buckets[item.kind].push(item)
-    for (const kind of Object.keys(buckets) as PickupKind[]) {
+  private compact(): void {
+    let write = 0
+    for (let i = 0; i < this.items.length; i++) {
+      const item = this.items[i]
+      if (!item.alive) continue
+      this.items[write] = item
+      write += 1
+    }
+    this.items.length = write
+  }
+
+  private sync(now: number): void {
+    const counts: Record<PickupKind, number> = { apple: 0, gold: 0, gem: 0, mega: 0, block: 0 }
+    for (const item of this.items) {
+      if (!item.alive) continue
+      const kind = item.kind
       const mesh = this.meshes[kind]
-      const list = buckets[kind]
-      mesh.count = Math.min(list.length, CAP[kind])
-      for (let i = 0; i < mesh.count; i++) {
-        const item = list[i]
-        const y = kind === 'mega' ? 0.95 : kind === 'gem' ? 0.7 : 0.45
-        _p.set(item.x, y + (kind === 'mega' ? Math.sin(performance.now() / 220 + i) * 0.12 : 0), item.z)
-        _e.set(kind === 'block' ? 0 : 0.4, item.spin, 0)
-        _q.setFromEuler(_e)
-        const sc = kind === 'mega' ? 0.72 : kind === 'gold' ? 0.48 : kind === 'gem' ? 0.42 : 0.38
-        _s.setScalar(sc)
-        _m.compose(_p, _q, _s)
-        mesh.setMatrixAt(i, _m)
-        if (kind === 'block') mesh.setColorAt(i, new THREE.Color().setHSL((i * 0.13) % 1, 0.7, 0.6))
-      }
+      const i = counts[kind]
+      if (i >= CAP[kind]) continue
+      const y = kind === 'mega' ? 0.95 : kind === 'gem' ? 0.7 : 0.45
+      _p.set(item.x, y + (kind === 'mega' ? Math.sin(now / 220 + i) * 0.12 : 0), item.z)
+      _e.set(kind === 'block' ? 0 : 0.4, item.spin, 0)
+      _q.setFromEuler(_e)
+      const sc = kind === 'mega' ? 0.72 : kind === 'gold' ? 0.48 : kind === 'gem' ? 0.42 : 0.38
+      _s.setScalar(sc)
+      _m.compose(_p, _q, _s)
+      mesh.setMatrixAt(i, _m)
+      if (kind === 'block') mesh.setColorAt(i, _c.setHSL((i * 0.13) % 1, 0.7, 0.6))
+      counts[kind] = i + 1
+    }
+    for (const kind of KINDS) {
+      const mesh = this.meshes[kind]
+      mesh.count = counts[kind]
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
     }

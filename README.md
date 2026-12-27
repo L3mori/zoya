@@ -27,4 +27,4 @@ npm run build
 npm run preview
 ```
 
-Gotowa strona trafia do `dist/` ze ścieżkami względnymi. Workflow `.github/workflows/deploy-pages.yml` buduje grę i publikuje ją na GitHub Pages po wypchnięciu na `main`.
+Gotowa strona trafia do `dist/` ze ścieżkami względnymi. Workflow `.github/workflows/ci.yml` sprawdza build na pull requestach. Workflow `.github/workflows/deploy-pages.yml` buduje grę i publikuje ją na GitHub Pages po wypchnięciu na `main`. Service worker dostaje nową nazwę cache przy każdym buildzie, więc po wdrożeniu telefon pobiera świeżą wersję.

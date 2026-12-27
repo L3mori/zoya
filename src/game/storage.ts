@@ -1,6 +1,6 @@
 import type { BiomeId, HatId, SkinId, UpgradeId } from './config'
 import { HATS, SKINS, isHatId, isSkinId } from './config'
-import { hatUnlocked, skinUnlockedByStars, totalStars } from './adventure'
+import { hatUnlocked, skinUnlockedByStars } from './adventure'
 
 const KEY = 'zoya-save-v1'
 
@@ -123,8 +123,4 @@ export function loadSave(): SaveData {
 export function writeSave(data: SaveData): void {
   grantAdventureUnlocks(data)
   localStorage.setItem(KEY, JSON.stringify(data))
-}
-
-export function starCount(data: SaveData): number {
-  return totalStars(data.stars)
 }

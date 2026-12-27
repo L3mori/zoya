@@ -23,6 +23,7 @@ const _c = new THREE.Color()
 export type WorldHandle = {
   group: THREE.Group
   clouds: THREE.Group[]
+  cloudHome: { x: number; y: number; z: number }[]
   sky: number
   fog: number
   fogNear: number
@@ -164,6 +165,7 @@ export function buildWorld(biome: BiomeId): WorldHandle {
   }
 
   const clouds: THREE.Group[] = []
+  const cloudHome: { x: number; y: number; z: number }[] = []
   const cloudMat = lambert(texCloud())
   for (let i = 0; i < 9; i++) {
     const cloud = new THREE.Group()
@@ -178,12 +180,21 @@ export function buildWorld(biome: BiomeId): WorldHandle {
       mesh.scale.set(bit[3], bit[4], bit[5])
       cloud.add(mesh)
     }
-    cloud.position.set(-48 + i * 12, 14 + (i % 3), -36 + (i % 5) * 14)
+    const home = { x: -48 + i * 12, y: 14 + (i % 3), z: -36 + (i % 5) * 14 }
+    cloud.position.set(home.x, home.y, home.z)
     group.add(cloud)
     clouds.push(cloud)
+    cloudHome.push(home)
   }
 
-  return { group, clouds, sky, fog, fogNear: 42, fogFar: 118 }
+  return { group, clouds, cloudHome, sky, fog, fogNear: 42, fogFar: 118 }
+}
+
+export function resetWorldMotion(world: WorldHandle): void {
+  for (let i = 0; i < world.clouds.length; i++) {
+    const home = world.cloudHome[i]
+    world.clouds[i].position.set(home.x, home.y, home.z)
+  }
 }
 
 function addMeadowLandmarks(group: THREE.Group): void {
@@ -290,15 +301,4 @@ function landmarkSpot(index: number, radius: number): { x: number; z: number } {
   const a = index * 2.15 + 0.7
   const r = radius + (index % 4) * 6.5
   return { x: Math.cos(a) * r, z: Math.sin(a) * r }
-}
-
-export function disposeWorld(world: WorldHandle, scene: THREE.Scene): void {
-  scene.remove(world.group)
-  world.group.traverse((obj) => {
-    const mesh = obj as THREE.Mesh
-    if (mesh.isMesh) {
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      for (const mat of mats) mat.dispose()
-    }
-  })
 }
