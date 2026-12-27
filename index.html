@@ -33,11 +33,35 @@
           <div class="icon-pill">💎 <strong id="home-gems">0</strong></div>
         </div>
         <h1><span class="title-heart" aria-hidden="true">💖</span> ZOYA <span class="title-star" aria-hidden="true">⭐</span></h1>
-        <div class="icon-pill best-pill">👑 <strong id="home-best">0</strong></div>
+        <div class="home-pills">
+          <div class="icon-pill best-pill">👑 <strong id="home-best">0</strong></div>
+          <div class="icon-pill star-pill">⭐ <strong id="home-stars">0</strong></div>
+        </div>
         <div id="biome-row" class="biome-row"></div>
         <div id="skin-grid" class="skin-grid"></div>
-        <button id="play-btn" class="play-btn" type="button" aria-label="Graj">▶️</button>
+        <div id="hat-row" class="hat-row"></div>
+        <button id="map-btn" class="play-btn map-launch" type="button" aria-label="Mapa przygody">🗺️</button>
+        <button id="play-btn" class="play-btn arena-launch" type="button" aria-label="Wolna arena">▶️</button>
         <button id="shop-btn" class="icon-btn shop-launch" type="button" aria-label="Ulepszenia">🛍️</button>
+      </div>
+
+      <div id="map-screen" class="overlay home-screen map-screen" hidden>
+        <div class="home-top">
+          <button id="map-home-btn" class="icon-btn" type="button" aria-label="Dom">🏠</button>
+          <div class="icon-pill star-pill">⭐ <strong id="map-stars">0</strong></div>
+        </div>
+        <div id="world-tabs" class="biome-row"></div>
+        <div id="level-map" class="level-map"></div>
+      </div>
+
+      <div id="brief-screen" class="overlay dim" hidden>
+        <div class="modal brief-modal">
+          <div id="brief-icon" class="brief-icon">💎</div>
+          <div id="brief-pips" class="brief-pips"></div>
+          <div id="brief-stars" class="brief-stars">☆☆☆</div>
+          <button id="brief-play" class="play-btn huge-play" type="button" aria-label="Graj">▶️</button>
+          <button id="brief-map" class="icon-btn" type="button" aria-label="Mapa">🗺️</button>
+        </div>
       </div>
 
       <div id="hud" hidden>
@@ -61,6 +85,8 @@
           <strong id="mission-progress">0/3</strong>
           <div class="mission-bar"><span id="mission-fill"></span></div>
         </div>
+        <div id="goal-pips" class="goal-pips" hidden></div>
+        <div id="timer-pill" class="icon-pill timer-pill" hidden>⏱️ <strong id="timer-value">0</strong></div>
         <div id="boss-banner" class="boss-banner" hidden>👑</div>
         <div id="power-pill" class="power-pill" hidden></div>
         <div id="combo" class="combo" hidden></div>
@@ -101,6 +127,23 @@
           </div>
           <button id="again-btn" class="play-btn huge-play" type="button" aria-label="Jeszcze raz">▶️</button>
           <button id="over-home-btn" class="icon-btn" type="button" aria-label="Dom">🏠</button>
+        </div>
+      </div>
+
+      <div id="win-screen" class="overlay dim" hidden>
+        <div class="modal over-modal">
+          <div id="win-stars" class="win-stars">⭐⭐⭐</div>
+          <div id="win-unlock" class="win-unlock" hidden></div>
+          <button id="win-next" class="play-btn huge-play" type="button" aria-label="Dalej">▶️</button>
+          <button id="win-map" class="icon-btn" type="button" aria-label="Mapa">🗺️</button>
+        </div>
+      </div>
+
+      <div id="fail-screen" class="overlay dim" hidden>
+        <div class="modal over-modal">
+          <div class="fail-face">💖</div>
+          <button id="fail-retry" class="play-btn huge-play" type="button" aria-label="Jeszcze raz">▶️</button>
+          <button id="fail-map" class="icon-btn" type="button" aria-label="Mapa">🗺️</button>
         </div>
       </div>
     </div>

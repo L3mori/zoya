@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import type { AiPersonality, SkinId } from './config'
+import type { AiPersonality, HatId, SkinId } from './config'
 import { MAX_SEGMENTS, SNAKE_SCALE, skinById } from './config'
 import { solid } from './textures'
 
@@ -35,6 +35,8 @@ export class Snake {
   think = 0
   personality: AiPersonality = 'hunter'
   isBoss = false
+  asleep = false
+  hat: HatId = 'none'
   hopY = 0
   hopVy = 0
   hopCooldown = 0
@@ -153,6 +155,7 @@ export class Snake {
     this.heading = heading
     this.size = size
     this.boosting = false
+    this.asleep = false
     this.invuln = this.isPlayer ? 3 : 1.2
     this.chomp = 0
     this.hopY = 0
@@ -203,6 +206,11 @@ export class Snake {
     this.lookZ = z
   }
 
+  setHat(hat: HatId): void {
+    this.hat = hat
+    this.buildExtras()
+  }
+
   get segmentCount(): number {
     return Math.max(6, Math.min(MAX_SEGMENTS, 6 + Math.floor(this.size * 0.72)))
   }
@@ -236,7 +244,7 @@ export class Snake {
       }
     }
     const boost = (this.boosting && this.size > 8) || this.dash > 0 ? boostMult : 1
-    const step = speed * boost * dt
+    const step = this.asleep ? 0 : speed * boost * dt
     this.x += Math.sin(this.heading) * step
     this.z += Math.cos(this.heading) * step
     const limit = arena - 1.4
@@ -339,6 +347,11 @@ export class Snake {
     this.bubble.position.set(this.x, 0.55 + this.hopY, this.z)
     this.bubble.scale.setScalar(scale * 2.4 + 0.4)
     this.aimPupils()
+    if (this.asleep) {
+      for (const pupil of this.pupils) pupil.scale.set(0.09, 0.03, 0.07)
+    } else {
+      for (const pupil of this.pupils) pupil.scale.set(0.09, 0.11, 0.07)
+    }
     if (this.wingL && this.wingR) {
       const flap = Math.sin(performance.now() / 80) * 0.5
       this.wingL.rotation.z = 0.6 + flap
@@ -431,6 +444,107 @@ export class Snake {
       bit.scale.set(0.34, 0.12, 0.34)
       bit.position.set(0, 0.62, 0)
       this.extras.add(bit)
+    } else if (this.skin === 'petal') {
+      const petal = solid(look.accent)
+      this.materials.push(petal)
+      for (let i = 0; i < 5; i++) {
+        const bit = new THREE.Mesh(ROUND, petal)
+        const a = (i / 5) * Math.PI * 2
+        bit.scale.set(0.16, 0.08, 0.22)
+        bit.position.set(Math.cos(a) * 0.42, 0.58, Math.sin(a) * 0.42)
+        this.extras.add(bit)
+      }
+    } else if (this.skin === 'lollipop') {
+      const swirl = solid(look.accent)
+      this.materials.push(swirl)
+      const bit = new THREE.Mesh(ROUND, swirl)
+      bit.scale.set(0.22, 0.22, 0.22)
+      bit.position.set(0.34, 0.42, 0.2)
+      this.extras.add(bit)
+    } else if (this.skin === 'frost') {
+      const ice = solid(look.accent)
+      this.materials.push(ice)
+      for (const side of [-1, 1]) {
+        const bit = new THREE.Mesh(ROUND, ice)
+        bit.scale.set(0.12, 0.38, 0.12)
+        bit.position.set(side * 0.22, 0.64, -0.08)
+        this.extras.add(bit)
+      }
+    } else if (this.skin === 'sunshine') {
+      const ray = solid(look.accent)
+      this.materials.push(ray)
+      for (let i = 0; i < 4; i++) {
+        const bit = new THREE.Mesh(ROUND, ray)
+        const a = (i / 4) * Math.PI * 2 + 0.4
+        bit.scale.set(0.1, 0.28, 0.1)
+        bit.position.set(Math.cos(a) * 0.38, 0.62, Math.sin(a) * 0.38)
+        this.extras.add(bit)
+      }
+    }
+    this.addHat()
+  }
+
+  private addHat(): void {
+    if (this.hat === 'none') return
+    if (this.hat === 'daisy') {
+      const petal = solid(0xfff4a8)
+      const heart = solid(0xffd24a)
+      this.materials.push(petal, heart)
+      for (let i = 0; i < 6; i++) {
+        const bit = new THREE.Mesh(ROUND, petal)
+        const a = (i / 6) * Math.PI * 2
+        bit.scale.set(0.16, 0.08, 0.2)
+        bit.position.set(Math.cos(a) * 0.38, 0.7, Math.sin(a) * 0.38)
+        this.extras.add(bit)
+      }
+      const core = new THREE.Mesh(ROUND, heart)
+      core.scale.set(0.2, 0.1, 0.2)
+      core.position.set(0, 0.72, 0)
+      this.extras.add(core)
+    } else if (this.hat === 'bow') {
+      const silk = solid(0xff6fa3)
+      this.materials.push(silk)
+      for (const side of [-1, 1]) {
+        const bit = new THREE.Mesh(ROUND, silk)
+        bit.scale.set(0.28, 0.16, 0.14)
+        bit.position.set(side * 0.28, 0.7, 0)
+        this.extras.add(bit)
+      }
+      const knot = new THREE.Mesh(ROUND, silk)
+      knot.scale.set(0.12, 0.12, 0.12)
+      knot.position.set(0, 0.7, 0)
+      this.extras.add(knot)
+    } else if (this.hat === 'beanie') {
+      const wool = solid(0x7ad7ff)
+      this.materials.push(wool)
+      const cap = new THREE.Mesh(ROUND, wool)
+      cap.scale.set(0.7, 0.28, 0.7)
+      cap.position.set(0, 0.68, 0)
+      const pom = new THREE.Mesh(ROUND, solid(0xffffff))
+      this.materials.push(pom.material as THREE.Material)
+      pom.scale.set(0.18, 0.18, 0.18)
+      pom.position.set(0, 0.9, 0)
+      this.extras.add(cap, pom)
+    } else if (this.hat === 'party') {
+      const cone = solid(0xffe066)
+      this.materials.push(cone)
+      const bit = new THREE.Mesh(ROUND, cone)
+      bit.scale.set(0.28, 0.55, 0.28)
+      bit.position.set(0, 0.86, 0)
+      this.extras.add(bit)
+    } else if (this.hat === 'crown') {
+      const gold = solid(0xffd24a)
+      this.materials.push(gold)
+      const band = new THREE.Mesh(ROUND, gold)
+      band.scale.set(0.62, 0.14, 0.62)
+      band.position.set(0, 0.68, 0)
+      this.extras.add(band)
+      for (const side of [-1, 0, 1]) {
+        const spike = new THREE.Mesh(ROUND, gold)
+        spike.scale.set(0.12, 0.28, 0.12)
+        spike.position.set(side * 0.22, 0.86, 0)
+        this.extras.add(spike)
+      }
     }
   }
 }

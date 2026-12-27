@@ -132,12 +132,27 @@ h1 {
   background: rgba(255, 244, 196, 0.78);
 }
 
+.star-pill {
+  background: rgba(255, 236, 160, 0.86);
+}
+
+.home-pills {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
 .biome-row,
 .skin-grid,
-.shop-grid {
+.shop-grid,
+.hat-row {
   width: min(420px, 100%);
   display: grid;
   gap: 10px;
+}
+
+.hat-row {
+  grid-template-columns: repeat(6, 1fr);
 }
 
 .biome-row {
@@ -150,6 +165,8 @@ h1 {
 
 .biome-tile,
 .skin,
+.hat,
+.level-node,
 .icon-btn,
 .play-btn,
 .boost-btn,
@@ -186,6 +203,11 @@ h1 {
   transform: translateY(-3px) scale(1.03);
 }
 
+.biome-tile.locked {
+  filter: grayscale(0.4);
+  opacity: 0.72;
+}
+
 .skin {
   position: relative;
   aspect-ratio: 1;
@@ -199,7 +221,8 @@ h1 {
   filter: saturate(0.7);
 }
 
-.skin .lock-cost {
+.skin .lock-cost,
+.hat .lock-cost {
   position: absolute;
   inset: auto 8% -10px;
   font-size: 14px;
@@ -207,6 +230,134 @@ h1 {
   background: #fff4c4;
   border-radius: 999px;
   padding: 2px 6px;
+}
+
+.hat {
+  position: relative;
+  min-height: 56px;
+  border-radius: 18px;
+  border: 3px solid rgba(255, 255, 255, 0.9);
+  background: var(--glass);
+  font-size: 26px;
+  box-shadow: 0 5px 0 rgba(40, 80, 120, 0.12);
+}
+
+.hat.selected {
+  border-color: #ff5f9a;
+  transform: translateY(-2px) scale(1.04);
+}
+
+.hat.locked {
+  filter: saturate(0.65);
+}
+
+.map-screen {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.42));
+}
+
+.level-map {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  padding: 8px 0 24px;
+}
+
+.level-node {
+  position: relative;
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, 0.92);
+  font-size: 34px;
+  box-shadow: 0 7px 0 rgba(40, 80, 120, 0.16);
+  background: linear-gradient(#fff7c8, #ffe066);
+}
+
+.level-node.meadow { background: linear-gradient(#d8f7a8, #7dce4a); }
+.level-node.candy { background: linear-gradient(#ffd6ee, #ff8fc4); }
+.level-node.snow { background: linear-gradient(#f4fbff, #9fd0ff); }
+
+.level-node.current {
+  transform: scale(1.08);
+  box-shadow: 0 0 0 5px #ff5f9a, 0 8px 0 rgba(40, 80, 120, 0.16);
+  animation: bounce 1.3s ease-in-out infinite;
+}
+
+.level-node.locked {
+  filter: grayscale(0.35) saturate(0.7);
+  background: linear-gradient(#e8eef4, #c5d0dc);
+}
+
+.level-node .node-stars {
+  position: absolute;
+  left: 50%;
+  bottom: -16px;
+  transform: translateX(-50%);
+  font-size: 13px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+.level-path {
+  width: 10px;
+  height: 28px;
+  margin: 10px 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.75);
+}
+
+.brief-icon {
+  font-size: 84px;
+  line-height: 1;
+}
+
+.brief-pips,
+.goal-pips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  font-size: 26px;
+  min-height: 32px;
+}
+
+.brief-stars,
+.win-stars {
+  font-size: 36px;
+  letter-spacing: 4px;
+}
+
+.win-unlock {
+  font-size: 34px;
+}
+
+.fail-face {
+  font-size: 72px;
+}
+
+.goal-pips {
+  position: absolute;
+  left: 50%;
+  top: calc(108px + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  background: var(--glass);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.timer-pill {
+  position: absolute;
+  right: calc(10px + env(safe-area-inset-right));
+  top: calc(108px + env(safe-area-inset-top));
+  min-height: 40px;
+  font-size: 18px;
+}
+
+.timer-pill.hot {
+  background: rgba(255, 196, 196, 0.86);
 }
 
 .play-btn {
@@ -220,6 +371,16 @@ h1 {
   font-weight: 800;
   box-shadow: 0 8px 0 #d63d78, 0 14px 24px rgba(214, 61, 120, 0.22);
   animation: bounce 1.35s ease-in-out infinite;
+}
+
+.arena-launch {
+  background: linear-gradient(#8fd4ff, #4aa8e8);
+  box-shadow: 0 8px 0 #2d7fb8, 0 14px 24px rgba(45, 127, 184, 0.22);
+  animation: none;
+}
+
+.map-launch {
+  font-size: 42px;
 }
 
 .play-btn:active {
@@ -257,7 +418,9 @@ h1 {
 
 .icon-btn:active,
 .biome-tile:active,
-.skin:active {
+.skin:active,
+.hat:active,
+.level-node:active {
   transform: translateY(2px) scale(0.97);
 }
 
@@ -509,6 +672,8 @@ h1 {
 .play-btn,
 .biome-tile,
 .skin,
+.hat,
+.level-node,
 .price-pill {
   touch-action: none;
 }

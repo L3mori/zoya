@@ -91,6 +91,21 @@ export class PickupField {
     }
   }
 
+  resetAdventure(opts: { apples: number; gold: number; gems: number; mega: number; powers: boolean }): void {
+    this.items = []
+    this.setPace(opts.powers ? 'mid' : 'early')
+    for (let i = 0; i < opts.apples; i++) this.spawn('apple')
+    for (let i = 0; i < opts.gold; i++) this.spawn('gold')
+    for (let i = 0; i < opts.gems; i++) this.spawn('gem')
+    for (let i = 0; i < opts.mega; i++) this.spawn('mega')
+    if (!opts.powers) {
+      for (const power of this.powers) {
+        power.alive = false
+        power.mesh.visible = false
+      }
+    }
+  }
+
   setPace(phase: RunPhase): void {
     if (phase === 'early') {
       this.powerRate = 0

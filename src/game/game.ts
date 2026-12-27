@@ -6,6 +6,7 @@ import {
   ARENA,
   BIOMES,
   FEVER_DURATION,
+  HATS,
   MISSIONS,
   POWERS,
   SKINS,
@@ -16,27 +17,44 @@ import {
   aiStartSize,
   evolutionFor,
   evolutionIndex,
+  hatById,
   runPhaseFor,
   skinById,
   type BiomeId,
+  type HatId,
   type MissionKind,
   type PowerId,
   type RunPhase,
   type SkinId,
   type UpgradeId,
 } from './config'
+import {
+  WORLDS,
+  currentLevelId,
+  hatUnlocked,
+  levelById,
+  levelUnlocked,
+  levelsFor,
+  newlyUnlocked,
+  nextLevel,
+  starsForTime,
+  totalStars,
+  worldUnlocked,
+  type LevelDef,
+} from './adventure'
 import { ArenaToys } from './arena'
 import { GameAudio } from './audio'
 import { Input } from './input'
 import { Minimap } from './minimap'
 import { Particles } from './particles'
 import { PickupField } from './pickups'
+import { LevelProps, heartSpots, ringPath } from './props'
 import { Snake } from './snake'
 import { SteerGuide } from './steer'
 import { loadSave, writeSave, type SaveData } from './storage'
 import { buildWorld, disposeWorld, type WorldHandle } from './world'
 
-type Mode = 'home' | 'play' | 'pause' | 'over'
+type Mode = 'home' | 'map' | 'brief' | 'play' | 'pause' | 'over' | 'win' | 'fail'
 
 const _proj = new THREE.Vector3()
 const STEER_DEADZONE = 1.42
@@ -69,6 +87,7 @@ export class Game {
   private world: WorldHandle | null = null
   private pickups = new PickupField()
   private toys = new ArenaToys()
+  private props = new LevelProps()
   private particles = new Particles()
   private guide = new SteerGuide()
   private minimap: Minimap
@@ -109,6 +128,18 @@ export class Game {
   private steerSmooth: { x: number; z: number } | null = null
   private steerOmega = 0
   private playSteerTarget: { x: number; z: number } | null = null
+  private adventure: LevelDef | null = null
+  private briefLevel: LevelDef | null = null
+  private mapWorld: BiomeId = 'meadow'
+  private goalProgress = 0
+  private applesEaten = 0
+  private gemsCollected = 0
+  private hops = 0
+  private ringsPassed = 0
+  private heartsGot = 0
+  private sleeper: Snake | null = null
+  private adventureOver = false
+  private lastUnlockIcons = ''
 
   constructor() {
     this.canvas = el<HTMLCanvasElement>('view')
@@ -125,7 +156,7 @@ export class Game {
     this.sun.position.set(14, 26, 10)
     this.fill = new THREE.DirectionalLight(0xcfe8ff, 0.38)
     this.fill.position.set(-12, 10, -8)
-    this.scene.add(this.hemi, this.sun, this.fill, this.pickups.group, this.toys.group, this.particles.mesh, this.guide.group)
+    this.scene.add(this.hemi, this.sun, this.fill, this.pickups.group, this.toys.group, this.props.group, this.particles.mesh, this.guide.group)
     this.input = new Input(this.canvas, el<HTMLButtonElement>('boost-btn'))
     this.minimap = new Minimap(el<HTMLCanvasElement>('minimap'))
     this.input.onBoostStart = () => {
@@ -143,6 +174,7 @@ export class Game {
     })
     this.syncHome()
     this.loop(performance.now())
+    ;(window as Window & { __zoya?: Game }).__zoya = this
   }
 
   private bindUi(): void {
@@ -153,13 +185,35 @@ export class Game {
       this.audio.play('click')
       this.startRound()
     })
+    el('map-btn').addEventListener('click', () => {
+      this.audio.play('click')
+      this.openMap()
+    })
+    el('map-home-btn').addEventListener('click', () => this.goHome())
+    el('brief-play').addEventListener('click', () => {
+      this.audio.play('click')
+      if (this.briefLevel) this.startAdventure(this.briefLevel)
+    })
+    el('brief-map').addEventListener('click', () => this.openMap())
     el('again-btn').addEventListener('click', () => {
       this.audio.play('click')
       this.startRound()
     })
+    el('win-next').addEventListener('click', () => {
+      this.audio.play('click')
+      const upcoming = this.adventure ? nextLevel(this.adventure.id) : undefined
+      if (upcoming && levelUnlocked(upcoming, this.save.stars)) this.openBrief(upcoming)
+      else this.openMap()
+    })
+    el('win-map').addEventListener('click', () => this.openMap())
+    el('fail-retry').addEventListener('click', () => {
+      this.audio.play('click')
+      if (this.adventure) this.startAdventure(this.adventure)
+    })
+    el('fail-map').addEventListener('click', () => this.openMap())
     el('resume-btn').addEventListener('click', () => this.setMode('play'))
-    el('home-btn').addEventListener('click', () => this.goHome())
-    el('pause-home-btn').addEventListener('click', () => this.goHome())
+    el('home-btn').addEventListener('click', () => this.leavePlay())
+    el('pause-home-btn').addEventListener('click', () => this.leavePlay())
     el('over-home-btn').addEventListener('click', () => this.goHome())
     el('shop-btn').addEventListener('click', () => {
       this.audio.play('click')
@@ -209,12 +263,48 @@ export class Game {
       skinGrid.appendChild(btn)
     }
 
+    const hatRow = el('hat-row')
+    for (const hat of HATS) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'hat'
+      btn.dataset.hat = hat.id
+      btn.textContent = hat.icon
+      btn.setAttribute('aria-label', hat.name)
+      btn.addEventListener('click', () => this.chooseHat(hat.id))
+      hatRow.appendChild(btn)
+    }
+
+    const worldTabs = el('world-tabs')
+    for (const world of WORLDS) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = `biome-tile ${world.id}`
+      btn.dataset.world = world.id
+      btn.textContent = world.icon
+      btn.setAttribute('aria-label', world.name)
+      btn.addEventListener('click', () => {
+        this.audio.play('click')
+        if (!worldUnlocked(world, this.save.stars)) {
+          btn.classList.add('locked')
+          return
+        }
+        this.mapWorld = world.id
+        this.renderMap()
+      })
+      worldTabs.appendChild(btn)
+    }
+
     this.syncMute()
   }
 
   private chooseSkin(id: SkinId): void {
     const skin = skinById(id)
     if (!this.save.unlocked.includes(id)) {
+      if (skin.stars > 0) {
+        this.audio.play('click')
+        return
+      }
       if (this.save.gems < skin.cost) {
         this.audio.play('click')
         return
@@ -226,6 +316,18 @@ export class Game {
       this.audio.play('click')
     }
     this.save.skin = id
+    writeSave(this.save)
+    this.syncHome()
+  }
+
+  private chooseHat(id: HatId): void {
+    if (!this.save.hats.includes(id) && !hatUnlocked(id, this.save.stars)) {
+      this.audio.play('click')
+      return
+    }
+    this.audio.play(this.save.hats.includes(id) ? 'click' : 'unlock')
+    if (!this.save.hats.includes(id)) this.save.hats.push(id)
+    this.save.hat = id
     writeSave(this.save)
     this.syncHome()
   }
@@ -288,7 +390,9 @@ export class Game {
     this.clearSnakes()
     this.pickups.reset()
     this.toys.reset()
+    this.props.clear()
     this.boss = null
+    this.sleeper = null
     this.phase = 'late'
     for (let i = 0; i < AI_COUNT; i++) this.snakes.push(this.makeAi(i))
   }
@@ -307,10 +411,17 @@ export class Game {
 
   private startRound(): void {
     this.audio.unlock()
+    this.adventure = null
+    this.adventureOver = false
+    this.briefLevel = null
     el('shop-screen').hidden = true
+    el('map-screen').hidden = true
+    this.applyBiome(this.save.biome)
     this.clearSnakes()
     this.pickups.reset(true)
     this.toys.reset(true)
+    this.props.clear()
+    this.sleeper = null
     this.roundGems = 0
     this.combo = 0
     this.comboTimer = 0
@@ -332,6 +443,7 @@ export class Game {
     this.powers = { turbo: 0, magnet: 0, shield: 0, fever: 0 }
     this.resetSteer()
     this.player = new Snake('Zoya', this.save.skin, true)
+    this.player.setHat(this.save.hat)
     this.player.spawn(0, 0, 0, START_SIZE + this.save.upgrades.start * 2)
     this.player.invuln = 4
     this.player.setAura(evolutionFor(this.player.size).aura)
@@ -343,6 +455,152 @@ export class Game {
     this.spawnLootTrails()
     this.setMode('play')
     this.floatBadge('💖')
+  }
+
+  private startAdventure(level: LevelDef): void {
+    this.audio.unlock()
+    this.adventure = level
+    this.briefLevel = level
+    this.adventureOver = false
+    this.goalProgress = 0
+    this.applesEaten = 0
+    this.gemsCollected = 0
+    this.hops = 0
+    this.ringsPassed = 0
+    this.heartsGot = 0
+    el('shop-screen').hidden = true
+    el('map-screen').hidden = true
+    el('brief-screen').hidden = true
+    this.applyBiome(level.world)
+    this.clearSnakes()
+    this.props.clear()
+    this.roundGems = 0
+    this.combo = 0
+    this.comboTimer = 0
+    this.lastComboShown = 1
+    this.energy = 1
+    this.fever = 0
+    this.feverTime = 0
+    this.padBoost = 0
+    this.camPunch = 0
+    this.bossCooldown = 999
+    this.bossDrop = 0
+    this.trailTimer = 99
+    this.runTime = 0
+    this.phase = 'mid'
+    this.chestPing = 0
+    this.missionIndex = 0
+    this.missionProgress = 0
+    this.tierIndex = 0
+    this.powers = { turbo: 0, magnet: 0, shield: 0, fever: 0 }
+    this.resetSteer()
+    this.setupAdventureToys(level)
+    this.player = new Snake('Zoya', this.save.skin, true)
+    this.player.setHat(this.save.hat)
+    const start = level.kind === 'sneak' ? { x: 0, z: -28, heading: 0 } : { x: 0, z: 0, heading: 0 }
+    this.player.spawn(start.x, start.z, start.heading, START_SIZE + this.save.upgrades.start * 2)
+    this.player.invuln = 5
+    this.player.setAura(evolutionFor(this.player.size).aura)
+    this.scene.add(this.player.group)
+    document.body.appendChild(this.player.tag)
+    this.snakes.push(this.player)
+    this.boss = null
+    this.sleeper = null
+    if (level.kind === 'sneak') this.spawnSleeper(level)
+    else if (level.kind === 'boss') this.spawnAdventureBoss(level)
+    else this.spawnAdventureAi(level)
+    this.setMode('play')
+    this.floatBadge(level.icon)
+  }
+
+  private setupAdventureToys(level: LevelDef): void {
+    this.toys.hideAll()
+    if (level.kind === 'gems') {
+      this.pickups.resetAdventure({ apples: 18, gold: 6, gems: Math.max(16, level.goal + 8), mega: 2, powers: level.world !== 'meadow' })
+      this.pickups.spawnTrail(0, 0, 10, 8, Math.min(8, level.goal + 2))
+    } else if (level.kind === 'apples') {
+      this.pickups.resetAdventure({ apples: 22, gold: 4, gems: 8, mega: 1, powers: false })
+    } else if (level.kind === 'eat' || level.kind === 'grow' || level.kind === 'boss') {
+      this.pickups.resetAdventure({ apples: 28, gold: 8, gems: 14, mega: 2, powers: true })
+    } else if (level.kind === 'chest') {
+      this.pickups.resetAdventure({ apples: 16, gold: 4, gems: 10, mega: 1, powers: false })
+      const spots = [
+        { x: 18, z: 16 },
+        { x: -20, z: 14 },
+        { x: 8, z: -22 },
+      ].slice(0, level.goal)
+      this.toys.placeChestsAt(spots)
+      this.chestPing = 3
+    } else if (level.kind === 'hop') {
+      this.pickups.resetAdventure({ apples: 14, gold: 4, gems: 8, mega: 1, powers: false })
+      this.toys.placePadsAt([
+        { x: 8, z: 6 },
+        { x: -10, z: 12 },
+        { x: 14, z: -8 },
+        { x: -6, z: -14 },
+        { x: 0, z: 18 },
+      ])
+    } else if (level.kind === 'rings') {
+      this.pickups.resetAdventure({ apples: 10, gold: 2, gems: 6, mega: 0, powers: false })
+      this.props.placeRings(ringPath(level.goal))
+    } else if (level.kind === 'sneak') {
+      this.pickups.resetAdventure({ apples: 6, gold: 0, gems: 4, mega: 0, powers: false })
+      this.toys.placeChestsAt([{ x: 0, z: 30 }])
+      this.chestPing = 3
+    } else if (level.kind === 'hearts') {
+      this.pickups.resetAdventure({ apples: 12, gold: 3, gems: 8, mega: 1, powers: false })
+      this.props.placeHearts(heartSpots(level.goal))
+    } else {
+      this.pickups.resetAdventure({ apples: 16, gold: 4, gems: 10, mega: 1, powers: false })
+    }
+  }
+
+  private spawnAdventureAi(level: LevelDef): void {
+    if (level.aiMood === 'none' || level.aiCount <= 0) return
+    for (let i = 0; i < level.aiCount; i++) {
+      const snake = this.makeAi(i, true)
+      if (level.aiMood === 'cozy') {
+        snake.personality = 'snack'
+        snake.size = 5 + (i % 3)
+      } else if (level.aiMood === 'mild') {
+        snake.personality = i < level.aiCount - 2 ? 'snack' : 'timid'
+      } else {
+        snake.personality = i < 6 ? 'snack' : i < 9 ? 'timid' : 'hunter'
+      }
+      this.snakes.push(snake)
+    }
+  }
+
+  private spawnSleeper(level: LevelDef): void {
+    const sleeper = new Snake(level.world === 'snow' ? 'Śpioch' : 'Olbrzym', level.world === 'candy' ? 'lollipop' : level.world === 'snow' ? 'frost' : 'emerald', false)
+    sleeper.isBoss = true
+    sleeper.personality = 'brute'
+    sleeper.spawn(0, 6, Math.PI, level.world === 'meadow' ? 22 : 26)
+    sleeper.asleep = true
+    sleeper.invuln = 99
+    this.scene.add(sleeper.group)
+    document.body.appendChild(sleeper.tag)
+    this.snakes.push(sleeper)
+    this.sleeper = sleeper
+    this.boss = sleeper
+  }
+
+  private spawnAdventureBoss(level: LevelDef): void {
+    const boss = new Snake(level.bossName, level.bossSkin, false)
+    boss.isBoss = true
+    boss.personality = 'brute'
+    boss.spawn(0, 22, Math.PI, level.bossSize)
+    boss.invuln = 2
+    this.scene.add(boss.group)
+    document.body.appendChild(boss.tag)
+    this.snakes.push(boss)
+    this.boss = boss
+    this.bossDrop = 0.4
+    this.audio.play('boss')
+    this.floatBadge(level.icon)
+    el('boss-banner').hidden = false
+    el('boss-banner').textContent = level.icon
+    this.spawnAdventureAi(level)
   }
 
   private spawnLootTrails(): void {
@@ -368,10 +626,110 @@ export class Game {
   private goHome(): void {
     this.player = null
     this.boss = null
+    this.sleeper = null
+    this.adventure = null
+    this.briefLevel = null
+    this.adventureOver = false
     this.feverTime = 0
+    this.applyBiome(this.save.biome)
     this.spawnAttract()
     this.setMode('home')
     this.syncHome()
+  }
+
+  private leavePlay(): void {
+    if (this.adventure) this.openMap()
+    else this.goHome()
+  }
+
+  private openMap(): void {
+    this.player = null
+    this.boss = null
+    this.sleeper = null
+    this.adventureOver = false
+    this.feverTime = 0
+    const current = levelById(currentLevelId(this.save.stars))
+    this.mapWorld = current?.world ?? 'meadow'
+    if (!worldUnlocked(WORLDS.find((world) => world.id === this.mapWorld) ?? WORLDS[0], this.save.stars)) {
+      this.mapWorld = 'meadow'
+    }
+    this.applyBiome(this.mapWorld)
+    this.spawnAttract()
+    this.setMode('map')
+    this.renderMap()
+  }
+
+  private openBrief(level: LevelDef): void {
+    this.briefLevel = level
+    this.adventure = level
+    this.applyBiome(level.world)
+    this.spawnAttract()
+    this.setMode('brief')
+    this.renderBrief()
+  }
+
+  private renderMap(): void {
+    el('map-stars').textContent = String(totalStars(this.save.stars))
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#world-tabs .biome-tile'))) {
+      const id = btn.dataset.world as BiomeId
+      const world = WORLDS.find((entry) => entry.id === id)
+      const locked = !world || !worldUnlocked(world, this.save.stars)
+      btn.classList.toggle('selected', id === this.mapWorld)
+      btn.classList.toggle('locked', locked)
+      btn.textContent = locked ? '🔒' : world?.icon ?? '🌿'
+    }
+    const map = el('level-map')
+    map.innerHTML = ''
+    const currentId = currentLevelId(this.save.stars)
+    const list = levelsFor(this.mapWorld)
+    list.forEach((level, index) => {
+      if (index > 0) {
+        const path = document.createElement('div')
+        path.className = 'level-path'
+        map.appendChild(path)
+      }
+      const unlocked = levelUnlocked(level, this.save.stars)
+      const stars = this.save.stars[level.id] || 0
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = `level-node ${level.world}`
+      btn.dataset.level = level.id
+      btn.setAttribute('aria-label', level.name)
+      if (!unlocked) btn.classList.add('locked')
+      else if (level.id === currentId) btn.classList.add('current')
+      btn.textContent = unlocked ? level.icon : '🔒'
+      const starLine = document.createElement('span')
+      starLine.className = 'node-stars'
+      starLine.textContent = unlocked ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : ''
+      btn.appendChild(starLine)
+      btn.addEventListener('click', () => {
+        this.audio.play('click')
+        if (!unlocked) return
+        this.openBrief(level)
+      })
+      map.appendChild(btn)
+    })
+  }
+
+  private renderBrief(): void {
+    const level = this.briefLevel
+    if (!level) return
+    el('brief-icon').textContent = level.icon
+    const pips = el('brief-pips')
+    pips.innerHTML = ''
+    const count = Math.min(level.goal, 10)
+    for (let i = 0; i < count; i++) {
+      const pip = document.createElement('span')
+      pip.textContent = level.icon
+      pips.appendChild(pip)
+    }
+    if (level.timeLimit > 0) {
+      const clock = document.createElement('span')
+      clock.textContent = '⏱️'
+      pips.appendChild(clock)
+    }
+    const earned = this.save.stars[level.id] || 0
+    el('brief-stars').textContent = `${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}`
   }
 
   private clearSnakes(): void {
@@ -382,10 +740,14 @@ export class Game {
   private setMode(mode: Mode): void {
     this.mode = mode
     el('home').hidden = mode !== 'home'
+    el('map-screen').hidden = mode !== 'map'
+    el('brief-screen').hidden = mode !== 'brief'
     el('hud').hidden = mode !== 'play' && mode !== 'pause'
     el('boost-btn').hidden = mode !== 'play'
     el('pause-screen').hidden = mode !== 'pause'
     el('over-screen').hidden = mode !== 'over'
+    el('win-screen').hidden = mode !== 'win'
+    el('fail-screen').hidden = mode !== 'fail'
     this.minimap.setVisible(mode === 'play' || mode === 'pause')
     if (mode !== 'home') el('shop-screen').hidden = true
     this.input.setEnabled(mode === 'play')
@@ -393,12 +755,14 @@ export class Game {
       this.guide.hide()
       this.resetSteer()
     }
-    for (const snake of this.snakes) snake.tag.hidden = mode === 'home' || mode === 'over'
+    const hideTags = mode === 'home' || mode === 'map' || mode === 'brief' || mode === 'over' || mode === 'win' || mode === 'fail'
+    for (const snake of this.snakes) snake.tag.hidden = hideTags
   }
 
   private syncHome(): void {
     el('home-best').textContent = String(this.save.best)
     el('home-gems').textContent = String(this.save.gems)
+    el('home-stars').textContent = String(totalStars(this.save.stars))
     for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#biome-row .biome-tile'))) {
       btn.classList.toggle('selected', btn.dataset.biome === this.save.biome)
     }
@@ -409,7 +773,17 @@ export class Game {
       btn.classList.toggle('selected', this.save.skin === id)
       btn.classList.toggle('locked', locked)
       btn.style.background = `radial-gradient(circle at 35% 30%, ${hex(skin.accent)}, ${hex(skin.body)} 46%, ${hex(skin.head)})`
-      btn.innerHTML = locked ? `<span class="lock-cost">💎 ${skin.cost}</span>` : ''
+      btn.innerHTML = locked ? `<span class="lock-cost">${skin.stars > 0 ? `⭐ ${skin.stars}` : `💎 ${skin.cost}`}</span>` : ''
+    }
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#hat-row .hat'))) {
+      const id = btn.dataset.hat as HatId
+      const hat = hatById(id)
+      const locked = !this.save.hats.includes(id)
+      btn.classList.toggle('selected', this.save.hat === id)
+      btn.classList.toggle('locked', locked)
+      btn.innerHTML = locked
+        ? `${hat.icon}<span class="lock-cost">${hat.bosses > 0 ? '👑' : `⭐ ${hat.stars}`}</span>`
+        : hat.icon
     }
   }
 
@@ -448,11 +822,13 @@ export class Game {
     const playing = this.mode === 'play'
     if (playing) this.playSteerTarget = this.smoothFingerTarget(dt)
     else this.playSteerTarget = null
-    if (playing || this.mode === 'home') {
+    const liveWorld = playing || this.mode === 'home' || this.mode === 'map' || this.mode === 'brief'
+    if (liveWorld) {
       const magnetTarget = playing && this.player ? this.player : null
       const range = this.magnetRange()
       this.pickups.update(dt, magnetTarget && (this.powers.magnet > 0 || this.feverTime > 0 || range > 1.5) ? magnetTarget : null, Math.max(range, this.powers.magnet > 0 || this.feverTime > 0 ? 9 : 0))
-      this.toys.update(dt, this.mode !== 'play' || this.phase !== 'early')
+      this.toys.update(dt, this.adventure ? true : this.mode !== 'play' || this.phase !== 'early')
+      this.props.update(dt, this.ringsPassed)
       this.particles.update(dt)
       this.stepSnakes(dt, playing)
       this.resolveCollisions(playing)
@@ -579,6 +955,11 @@ export class Game {
       if (!snake.isPlayer) {
         snake.setLook(snake.x + Math.sin(snake.heading) * 4, snake.z + Math.cos(snake.heading) * 4)
       }
+      if (snake.asleep) {
+        snake.boosting = false
+        snake.update(dt, 0, ARENA, 1)
+        continue
+      }
       if (snake.isPlayer && playing) {
         const target = this.playSteerTarget
         if (target) {
@@ -607,14 +988,24 @@ export class Game {
       let speed = snake.isPlayer
         ? PLAYER_SPEED
         : snake.isBoss
-          ? 5.6
-          : this.phase === 'early' && this.mode === 'play'
-            ? 4.5
-            : snake.personality === 'snack'
-              ? 5.4
-              : this.phase === 'late'
-                ? 6.45
-                : 6.2
+          ? this.adventure?.kind === 'boss'
+            ? this.adventure.world === 'candy'
+              ? 4.8
+              : 4.4
+            : 5.6
+          : this.adventure
+            ? snake.personality === 'snack'
+              ? 4.4
+              : snake.personality === 'timid'
+                ? 4.8
+                : 5.2
+            : this.phase === 'early' && this.mode === 'play'
+              ? 4.5
+              : snake.personality === 'snack'
+                ? 5.4
+                : this.phase === 'late'
+                  ? 6.45
+                  : 6.2
       if (snake.isPlayer && this.powers.turbo > 0) speed *= 1.4
       if (snake.isPlayer && this.padBoost > 0) speed *= 1.38
       if (snake.isPlayer && this.feverTime > 0) speed *= 1.08
@@ -655,9 +1046,20 @@ export class Game {
       let targetZ = snake.z + Math.cos(snake.wander) * 8
       snake.wander += (Math.random() - 0.5) * 1.2
 
-      if (snake.isBoss && this.player?.alive) {
-        targetX = this.player.x
-        targetZ = this.player.z
+      if (snake.asleep) {
+        return
+      } else if (snake.isBoss && this.player?.alive) {
+        if (this.adventure?.kind === 'boss' && this.adventure.world === 'meadow') {
+          snake.wander += 0.04
+          targetX = Math.cos(snake.wander) * 14
+          targetZ = Math.sin(snake.wander) * 14
+        } else if (this.adventure?.kind === 'boss' && this.adventure.world === 'candy' && Math.random() < 0.18) {
+          targetX = (Math.random() * 2 - 1) * 24
+          targetZ = (Math.random() * 2 - 1) * 24
+        } else {
+          targetX = this.player.x
+          targetZ = this.player.z
+        }
       } else if (this.phase === 'late' && (snake.personality === 'hunter' || snake.personality === 'brute')) {
         let best = 999
         for (const item of this.pickups.items) {
@@ -707,7 +1109,7 @@ export class Game {
         if (!other.alive || other === snake) continue
         const d = Math.hypot(other.x - snake.x, other.z - snake.z)
         const scary = other.size > snake.size + 1 && d < (snake.personality === 'timid' || snake.personality === 'snack' ? 9 : 6)
-        const earlyCalm = this.phase === 'early' && this.mode === 'play'
+        const earlyCalm = (this.phase === 'early' && this.mode === 'play' && !this.adventure) || Boolean(this.adventure && this.adventure.world === 'meadow')
         if (!earlyCalm && (scary || ((snake.personality === 'timid' || snake.personality === 'snack') && threat && threat.size > snake.size + 1 && Math.hypot(threat.x - snake.x, threat.z - snake.z) < 9))) {
           const from = scary ? other : threat
           if (from) {
@@ -720,7 +1122,7 @@ export class Game {
         }
       }
 
-      if ((snake.personality === 'brute' || snake.isBoss) && this.player?.alive && !(this.phase === 'early' && this.mode === 'play')) {
+      if ((snake.personality === 'brute' || snake.isBoss) && this.player?.alive && !(this.phase === 'early' && this.mode === 'play' && !this.adventure) && !(this.adventure?.world === 'meadow' && this.adventure.kind !== 'boss')) {
         const d = Math.hypot(this.player.x - snake.x, this.player.z - snake.z)
         if (d < 8 && snake.telegraph <= 0 && snake.size > this.player.size) {
           snake.telegraph = 0.7
@@ -754,11 +1156,17 @@ export class Game {
               this.save.gems += gained
               this.audio.play('gem')
               this.addMission('gems', 1)
+              this.gemsCollected += item.kind === 'mega' ? 2 : 1
+              this.bumpAdventure('gems', item.kind === 'mega' ? 2 : 1)
               this.floatBadge(item.kind === 'mega' ? '💎' : `+${gained}`, item.x, item.z)
               this.particles.confetti(item.x, 0.8, item.z, item.kind === 'mega' ? 14 : 8)
               if (item.kind === 'mega') this.camPunch = 0.18
             } else {
               this.audio.play('eat')
+              if (item.kind === 'apple' || item.kind === 'gold') {
+                this.applesEaten += 1
+                this.bumpAdventure('apples', 1)
+              }
               this.floatBadge('⭐', item.x, item.z)
             }
             if (navigator.vibrate) navigator.vibrate(8)
@@ -786,22 +1194,42 @@ export class Game {
         if (prey.airborne && prey.isPlayer) continue
         if (!prey.containsPoint(hunter.x, hunter.z, -0.06)) continue
         if (prey.isBoss) {
+          if (this.adventure?.kind === 'sneak' && hunter.isPlayer) {
+            this.failAdventure()
+            continue
+          }
           if (hunter.isPlayer && (hunter.size > prey.size || this.powers.shield > 0)) this.defeatBoss(prey)
           continue
         }
+        if (hunter.isBoss && prey.isPlayer && this.adventure?.kind === 'sneak') {
+          this.failAdventure()
+          continue
+        }
         if (hunter.isBoss && prey.isPlayer && (prey.invuln > 0 || this.powers.shield > 0 || prey.airborne)) continue
+        if (hunter.isBoss && prey.isPlayer && this.adventure?.kind === 'boss' && this.adventure.world === 'meadow') {
+          prey.invuln = Math.max(prey.invuln, 1.4)
+          continue
+        }
         if (hunter.size > prey.size + 0.4) this.eatSnake(hunter, prey)
         else if (prey.size > hunter.size + 0.4 && hunter.invuln <= 0 && !(hunter.isPlayer && this.powers.shield > 0) && !hunter.airborne) {
+          if (this.adventure && hunter.isPlayer && this.adventure.world === 'meadow') {
+            hunter.invuln = 1.6
+            continue
+          }
           this.killSnake(hunter)
         }
       }
     }
 
-    if (playing && this.player && !this.player.alive) this.endRound()
+    if (playing && this.player) this.touchAdventure(this.player)
+    if (playing && this.player && !this.player.alive) {
+      if (this.adventure) this.failAdventure()
+      else this.endRound()
+    }
   }
 
   private touchToys(player: Snake): void {
-    if (this.phase === 'early') return
+    if (this.phase === 'early' && !this.adventure) return
     for (const pad of this.toys.pads) {
       if (pad.cool > 0) continue
       if (Math.hypot(pad.x - player.x, pad.z - player.z) < 1.2 && player.launchHop()) {
@@ -809,6 +1237,8 @@ export class Game {
         this.audio.play('hop')
         this.particles.burst(pad.x, 0.4, pad.z, 0x7dff6a, 10)
         this.addMission('slime', 1)
+        this.hops += 1
+        this.bumpAdventure('hop', 1)
       }
     }
     for (const ring of this.toys.rings) {
@@ -835,6 +1265,8 @@ export class Game {
         this.audio.play('chest')
         this.particles.confetti(chest.x, 0.9, chest.z, 22)
         this.addMission('chest', 1)
+        this.bumpAdventure('chest', 1)
+        if (this.adventure?.kind === 'sneak') this.bumpAdventure('sneak', 1)
         this.addFever(0.2)
         this.camPunch = 0.2
         this.floatBadge('🎁', chest.x, chest.z)
@@ -914,6 +1346,10 @@ export class Game {
   private updateEvents(dt: number): void {
     this.runTime += dt
     this.chestPing = Math.max(0, this.chestPing - dt)
+    if (this.adventure) {
+      this.updateAdventure(dt)
+      return
+    }
     const nextPhase = runPhaseFor(this.runTime, this.player?.size ?? 0)
     if (nextPhase !== this.phase) this.enterPhase(nextPhase)
     if (this.player) {
@@ -1018,6 +1454,7 @@ export class Game {
     this.bossCooldown = 26
     this.camPunch = 0.24
     if (navigator.vibrate) navigator.vibrate([12, 40, 18])
+    if (this.adventure?.kind === 'boss') this.winAdventure()
   }
 
   private eatSnake(hunter: Snake, prey: Snake): void {
@@ -1035,13 +1472,14 @@ export class Game {
       hunter.grow(this.comboMultiplier())
       this.audio.play('chomp')
       this.addMission('eatSmall', 1)
+      this.bumpAdventure('eat', 1)
       this.camPunch = 0.16
       this.floatBadge(`+${gain * feverMult}`, prey.x, prey.z)
       if (navigator.vibrate) navigator.vibrate([10, 30, 12])
     }
     if (!prey.isPlayer && !prey.isBoss) {
       window.setTimeout(() => {
-        if (this.mode === 'home' || this.mode === 'play') this.respawnAi(prey)
+        if (!this.adventure && (this.mode === 'home' || this.mode === 'play')) this.respawnAi(prey)
       }, 1800)
     }
   }
@@ -1056,7 +1494,7 @@ export class Game {
     if (snake.isPlayer) this.audio.play('hurt')
     else if (!snake.isBoss) {
       window.setTimeout(() => {
-        if (this.mode === 'home' || this.mode === 'play') this.respawnAi(snake)
+        if (!this.adventure && (this.mode === 'home' || this.mode === 'play')) this.respawnAi(snake)
       }, 1800)
     }
   }
@@ -1170,10 +1608,30 @@ export class Game {
       combo.textContent = `x${mult}`
     } else combo.hidden = true
     const mission = MISSIONS[this.missionIndex % MISSIONS.length]
-    el('mission-icon').textContent = mission.icon
-    el('mission-progress').textContent = `${this.missionProgress}/${mission.goal}`
-    el('mission-fill').style.width = `${(this.missionProgress / mission.goal) * 100}%`
-    el('boss-banner').hidden = !(this.boss?.alive)
+    if (this.adventure) {
+      const goal = this.adventure.kind === 'grow' ? this.adventure.goal : this.adventure.goal
+      const progress = this.adventure.kind === 'grow' ? Math.min(goal, Math.floor(this.player?.size ?? 0)) : this.goalProgress
+      el('mission').hidden = false
+      el('mission-icon').textContent = this.adventure.icon
+      el('mission-progress').textContent = `${progress}/${goal}`
+      el('mission-fill').style.width = `${Math.min(100, (progress / goal) * 100)}%`
+      this.renderGoalPips(progress, goal)
+      const timer = el('timer-pill')
+      if (this.adventure.timeLimit > 0) {
+        const left = Math.max(0, Math.ceil(this.adventure.timeLimit - this.runTime))
+        timer.hidden = false
+        el('timer-value').textContent = String(left)
+        timer.classList.toggle('hot', left <= 8)
+      } else timer.hidden = true
+    } else {
+      el('mission').hidden = false
+      el('goal-pips').hidden = true
+      el('timer-pill').hidden = true
+      el('mission-icon').textContent = mission.icon
+      el('mission-progress').textContent = `${this.missionProgress}/${mission.goal}`
+      el('mission-fill').style.width = `${(this.missionProgress / mission.goal) * 100}%`
+    }
+    el('boss-banner').hidden = !(this.boss?.alive) || this.adventure?.kind === 'sneak'
     const feverFill = el('fever-fill')
     feverFill.style.width = `${(this.feverTime > 0 ? this.feverTime / FEVER_DURATION : this.fever) * 100}%`
     el('fever').classList.toggle('hot', this.feverTime > 0)
@@ -1186,8 +1644,13 @@ export class Game {
       this.player?.alive ? { x: this.player.x, z: this.player.z } : null,
       this.player?.heading ?? 0,
       chests,
-      this.boss?.alive ? { x: this.boss.x, z: this.boss.z } : null,
+      this.boss?.alive && this.adventure?.kind !== 'sneak' ? { x: this.boss.x, z: this.boss.z } : null,
       this.chestPing > 0 ? 1 : 0,
+      {
+        rings: this.props.rings.filter((ring) => !ring.done).map((ring) => ({ x: ring.x, z: ring.z })),
+        hearts: this.props.hearts.filter((heart) => heart.alive).map((heart) => ({ x: heart.x, z: heart.z })),
+        sleeper: this.sleeper?.alive ? { x: this.sleeper.x, z: this.sleeper.z } : null,
+      },
     )
   }
 
@@ -1206,7 +1669,7 @@ export class Game {
       snake.tag.style.display = 'block'
       snake.tag.style.left = `${screen.x}px`
       snake.tag.style.top = `${screen.y}px`
-      snake.tag.textContent = snake.isBoss ? `👑 ${Math.floor(snake.size)}` : String(Math.floor(snake.size))
+      snake.tag.textContent = snake.asleep ? '💤' : snake.isBoss ? `👑 ${Math.floor(snake.size)}` : String(Math.floor(snake.size))
       snake.tag.className = 'snake-tag'
       if (snake.isPlayer) snake.tag.classList.add('you')
       else if (snake.isBoss) snake.tag.classList.add('boss')
@@ -1221,6 +1684,175 @@ export class Game {
     return {
       x: (_proj.x * 0.5 + 0.5) * window.innerWidth,
       y: (-_proj.y * 0.5 + 0.5) * window.innerHeight,
+    }
+  }
+
+  private bumpAdventure(kind: LevelDef['kind'], amount: number): void {
+    if (!this.adventure || this.adventureOver || this.mode !== 'play') return
+    if (this.adventure.kind !== kind) return
+    this.goalProgress = Math.min(this.adventure.goal, this.goalProgress + amount)
+    if (this.goalProgress >= this.adventure.goal) this.winAdventure()
+  }
+
+  private touchAdventure(player: Snake): void {
+    if (!this.adventure || this.adventureOver) return
+    if (this.adventure.kind === 'rings') {
+      const next = this.props.rings[this.ringsPassed]
+      if (next && Math.hypot(next.x - player.x, next.z - player.z) < 1.7) {
+        next.done = true
+        this.ringsPassed += 1
+        this.audio.play('whoosh')
+        this.particles.confetti(next.x, 0.8, next.z, 12)
+        this.floatBadge('💫', next.x, next.z)
+        this.bumpAdventure('rings', 1)
+      }
+    }
+    if (this.adventure.kind === 'hearts') {
+      for (const heart of this.props.hearts) {
+        if (!heart.alive) continue
+        if (Math.hypot(heart.x - player.x, heart.z - player.z) < player.radius + 0.9) {
+          heart.alive = false
+          heart.group.visible = false
+          this.heartsGot += 1
+          this.audio.play('gem')
+          this.particles.confetti(heart.x, 0.8, heart.z, 10)
+          this.floatBadge('💖', heart.x, heart.z)
+          this.bumpAdventure('hearts', 1)
+        }
+      }
+    }
+  }
+
+  private updateAdventure(dt: number): void {
+    const level = this.adventure
+    if (!level || this.adventureOver) return
+    if (level.kind === 'grow' && this.player) {
+      this.goalProgress = Math.min(level.goal, Math.floor(this.player.size))
+      if (this.player.size >= level.goal) this.winAdventure()
+    }
+    if (level.timeLimit > 0 && this.runTime >= level.timeLimit) {
+      this.failAdventure()
+      return
+    }
+    if (this.sleeper?.alive) {
+      this.props.showSleeper(this.sleeper.x, this.sleeper.z, this.sleeper.asleep)
+      const chest = this.toys.chests.find((entry) => entry.alive)
+      if (chest) this.props.showBeacon(chest.x, chest.z, true)
+      if (this.player?.alive) {
+        const dist = Math.hypot(this.player.x - this.sleeper.x, this.player.z - this.sleeper.z)
+        const wake = level.world === 'meadow' ? 5.2 : level.world === 'candy' ? 6.1 : 6.8
+        if (this.sleeper.asleep && dist < wake) {
+          this.sleeper.asleep = false
+          this.sleeper.invuln = 0
+          this.audio.play('boss')
+          this.floatBadge('👀')
+        }
+        if (!this.sleeper.asleep && dist > wake + 6) {
+          this.sleeper.asleep = true
+          this.sleeper.invuln = 99
+          this.floatBadge('💤')
+        }
+      }
+    } else {
+      this.props.showSleeper(0, 0, false)
+      this.props.showBeacon(0, 0, false)
+    }
+    if (level.kind === 'boss' && this.boss?.alive) {
+      this.bossDrop -= dt
+      if (this.bossDrop <= 0) {
+        this.bossDrop = level.world === 'candy' ? 0.7 : 1.05
+        const tail = this.boss.body[this.boss.body.length - 1] ?? this.boss
+        this.pickups.spawn(level.world === 'snow' ? 'gem' : 'gold', tail.x, tail.z, 3)
+        if (level.world === 'candy') this.pickups.spawn('apple', tail.x + 1.2, tail.z, 1)
+      }
+      if (level.world === 'candy' && Math.random() < dt * 0.35) this.boss.launchHop()
+    }
+    void dt
+  }
+
+  private renderGoalPips(progress: number, goal: number): void {
+    const row = el('goal-pips')
+    const level = this.adventure
+    if (!level) {
+      row.hidden = true
+      return
+    }
+    row.hidden = false
+    const count = Math.min(goal, 10)
+    const filled = Math.round((progress / goal) * count)
+    row.innerHTML = ''
+    for (let i = 0; i < count; i++) {
+      const pip = document.createElement('span')
+      pip.textContent = i < filled ? level.icon : '⚪'
+      row.appendChild(pip)
+    }
+  }
+
+  private winAdventure(): void {
+    const level = this.adventure
+    if (!level || this.adventureOver) return
+    this.adventureOver = true
+    const before = { ...this.save.stars }
+    const earned = starsForTime(level, this.runTime)
+    const prev = this.save.stars[level.id] || 0
+    this.save.stars[level.id] = Math.max(prev, earned)
+    const reward = 3 + earned * 2
+    this.save.gems += reward
+    this.roundGems += reward
+    writeSave(this.save)
+    const unlocks = newlyUnlocked(before, this.save.stars)
+    const icons = [
+      ...unlocks.worlds.map((id) => WORLDS.find((world) => world.id === id)?.icon ?? '🗺️'),
+      ...unlocks.skins.map(() => '🐍'),
+      ...unlocks.hats.map((id) => hatById(id).icon),
+    ]
+    this.lastUnlockIcons = icons.join(' ')
+    if (unlocks.skins.length) {
+      for (const id of unlocks.skins) {
+        if (!this.save.unlocked.includes(id)) this.save.unlocked.push(id)
+      }
+      writeSave(this.save)
+    }
+    this.audio.play('mission')
+    if (this.player) this.particles.confetti(this.player.x, 1.1, this.player.z, 26)
+    el('win-stars').textContent = `${'⭐'.repeat(earned)}${'☆'.repeat(3 - earned)}`
+    const unlock = el('win-unlock')
+    if (this.lastUnlockIcons) {
+      unlock.hidden = false
+      unlock.textContent = this.lastUnlockIcons
+    } else unlock.hidden = true
+    el('boss-banner').hidden = true
+    this.setMode('win')
+    this.syncHome()
+  }
+
+  private failAdventure(): void {
+    if (!this.adventure || this.adventureOver) return
+    this.adventureOver = true
+    this.audio.play('hurt')
+    el('boss-banner').hidden = true
+    this.setMode('fail')
+  }
+
+  smokeCollect(): void {
+    if (!this.player || !this.adventure || this.mode !== 'play') return
+    const gem = this.pickups.items.find((item) => item.alive && (item.kind === 'gem' || item.kind === 'mega'))
+    if (gem) {
+      this.player.x = gem.x
+      this.player.z = gem.z
+    }
+  }
+
+  smokeFinish(): void {
+    if (this.adventure && this.mode === 'play') this.winAdventure()
+  }
+
+  smokeState(): { mode: Mode; level: string | null; stars: number; gems: number } {
+    return {
+      mode: this.mode,
+      level: this.adventure?.id ?? this.briefLevel?.id ?? null,
+      stars: totalStars(this.save.stars),
+      gems: this.save.gems,
     }
   }
 }

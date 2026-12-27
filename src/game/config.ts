@@ -1,5 +1,16 @@
 export type BiomeId = 'meadow' | 'snow' | 'candy'
-export type SkinId = 'axolotl' | 'bee' | 'rainbow' | 'dragon' | 'emerald' | 'bunny'
+export type SkinId =
+  | 'axolotl'
+  | 'bee'
+  | 'rainbow'
+  | 'dragon'
+  | 'emerald'
+  | 'bunny'
+  | 'petal'
+  | 'lollipop'
+  | 'frost'
+  | 'sunshine'
+export type HatId = 'none' | 'daisy' | 'bow' | 'beanie' | 'party' | 'crown'
 export type PowerId = 'turbo' | 'magnet' | 'shield' | 'fever'
 export type PickupKind = 'apple' | 'gold' | 'gem' | 'mega' | 'block'
 export type UpgradeId = 'start' | 'boost' | 'magnet' | 'shield'
@@ -30,16 +41,36 @@ export const SKINS: {
   id: SkinId
   name: string
   cost: number
+  stars: number
   body: number
   head: number
   accent: number
 }[] = [
-  { id: 'axolotl', name: 'Różowy Aksolotl', cost: 0, body: 0xff8fb8, head: 0xff6fa3, accent: 0xffd0e4 },
-  { id: 'bee', name: 'Miodowa Pszczółka', cost: 0, body: 0xffd24a, head: 0xffc107, accent: 0x3b2a12 },
-  { id: 'rainbow', name: 'Tęczowy Klocek', cost: 0, body: 0xff6b6b, head: 0x7c5cff, accent: 0xffffff },
-  { id: 'dragon', name: 'Diamentowy Smok', cost: 25, body: 0x5ad7ff, head: 0x2bb8f0, accent: 0xe8fbff },
-  { id: 'emerald', name: 'Szmaragdowy Przyjaciel', cost: 40, body: 0x3dcc7a, head: 0x22a85c, accent: 0xc8ffd8 },
-  { id: 'bunny', name: 'Jagodowy Króliczek', cost: 60, body: 0xc77dff, head: 0xa855f7, accent: 0xffd6f5 },
+  { id: 'axolotl', name: 'Różowy Aksolotl', cost: 0, stars: 0, body: 0xff8fb8, head: 0xff6fa3, accent: 0xffd0e4 },
+  { id: 'bee', name: 'Miodowa Pszczółka', cost: 0, stars: 0, body: 0xffd24a, head: 0xffc107, accent: 0x3b2a12 },
+  { id: 'rainbow', name: 'Tęczowy Klocek', cost: 0, stars: 0, body: 0xff6b6b, head: 0x7c5cff, accent: 0xffffff },
+  { id: 'dragon', name: 'Diamentowy Smok', cost: 25, stars: 0, body: 0x5ad7ff, head: 0x2bb8f0, accent: 0xe8fbff },
+  { id: 'emerald', name: 'Szmaragdowy Przyjaciel', cost: 40, stars: 0, body: 0x3dcc7a, head: 0x22a85c, accent: 0xc8ffd8 },
+  { id: 'bunny', name: 'Jagodowy Króliczek', cost: 60, stars: 0, body: 0xc77dff, head: 0xa855f7, accent: 0xffd6f5 },
+  { id: 'petal', name: 'Stokrotkowa Wstążka', cost: 0, stars: 6, body: 0xffc1dc, head: 0xff8fbe, accent: 0xfff4a8 },
+  { id: 'lollipop', name: 'Lizakowy Wir', cost: 0, stars: 14, body: 0xff6b9a, head: 0x7c5cff, accent: 0xffe066 },
+  { id: 'frost', name: 'Lodowa Iskierka', cost: 0, stars: 22, body: 0xb9f0ff, head: 0x7ad7ff, accent: 0xffffff },
+  { id: 'sunshine', name: 'Słoneczna Gwiazdka', cost: 0, stars: 30, body: 0xffe066, head: 0xffb000, accent: 0xfff4c4 },
+]
+
+export const HATS: {
+  id: HatId
+  name: string
+  icon: string
+  stars: number
+  bosses: number
+}[] = [
+  { id: 'none', name: 'Bez czapki', icon: '🐍', stars: 0, bosses: 0 },
+  { id: 'daisy', name: 'Wianek', icon: '🌼', stars: 3, bosses: 0 },
+  { id: 'bow', name: 'Kokarda', icon: '🎀', stars: 8, bosses: 0 },
+  { id: 'beanie', name: 'Czapka', icon: '🧢', stars: 15, bosses: 0 },
+  { id: 'party', name: 'Impreza', icon: '🎉', stars: 20, bosses: 0 },
+  { id: 'crown', name: 'Korona', icon: '👑', stars: 0, bosses: 3 },
 ]
 
 export const POWERS: Record<PowerId, { name: string; color: number; duration: number; icon: string }> = {
@@ -60,6 +91,18 @@ export const AI_SKINS: SkinId[] = ['axolotl', 'bee', 'rainbow', 'dragon', 'emera
 
 export function skinById(id: SkinId) {
   return SKINS.find((skin) => skin.id === id) ?? SKINS[0]
+}
+
+export function hatById(id: HatId) {
+  return HATS.find((hat) => hat.id === id) ?? HATS[0]
+}
+
+export function isSkinId(value: unknown): value is SkinId {
+  return SKINS.some((skin) => skin.id === value)
+}
+
+export function isHatId(value: unknown): value is HatId {
+  return HATS.some((hat) => hat.id === value)
 }
 
 export function biomeById(id: BiomeId) {
