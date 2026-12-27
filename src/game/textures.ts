@@ -4,10 +4,6 @@ type Painter = (set: (x: number, y: number, color: string) => void) => void
 
 const cache = new Map<string, THREE.CanvasTexture>()
 
-function hex(n: number): string {
-  return `#${n.toString(16).padStart(6, '0')}`
-}
-
 function paint(key: string, painter: Painter, size = 16): THREE.CanvasTexture {
   const hit = cache.get(key)
   if (hit) return hit
@@ -41,38 +37,8 @@ function fillNoise(set: (x: number, y: number, color: string) => void, base: str
   }
 }
 
-export function texGrass(): THREE.CanvasTexture {
-  return paint('grass', (set) => fillNoise(set, '#6fbf4a', ['#5aa83c', '#86d45c', '#4e9634'], 1))
-}
-
-export function texDirt(): THREE.CanvasTexture {
-  return paint('dirt', (set) => fillNoise(set, '#8b5a32', ['#734824', '#a06a3c', '#6a3f1e'], 2))
-}
-
 export function texStone(): THREE.CanvasTexture {
   return paint('stone', (set) => fillNoise(set, '#9aa3ad', ['#868e98', '#b0b7bf', '#747c86'], 3))
-}
-
-export function texSnow(): THREE.CanvasTexture {
-  return paint('snow', (set) => fillNoise(set, '#f4fbff', ['#e4f1fa', '#ffffff', '#d5e8f4'], 4))
-}
-
-export function texIce(): THREE.CanvasTexture {
-  return paint('ice', (set) => fillNoise(set, '#b9e7ff', ['#9ad8f7', '#d7f4ff', '#7ec8ea'], 5))
-}
-
-export function texCandy(kind: 'pink' | 'mint' | 'butter'): THREE.CanvasTexture {
-  const palette = {
-    pink: ['#ffb3d1', '#ff9ac2', '#ffd0e4'],
-    mint: ['#b8f2d8', '#97e6c4', '#d8fff0'],
-    butter: ['#ffe29a', '#ffd36b', '#fff1c4'],
-  }[kind]
-  return paint(`candy-${kind}`, (set) => {
-    fillNoise(set, palette[0], [palette[1], palette[2]], kind.length)
-    set(3, 4, '#ffffff')
-    set(11, 9, '#ffffff')
-    set(7, 13, '#ff6b9a')
-  })
 }
 
 export function texWood(): THREE.CanvasTexture {
@@ -196,5 +162,3 @@ export function solid(color: number): THREE.MeshLambertMaterial {
 export function glow(color: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({ color })
 }
-
-export { hex }

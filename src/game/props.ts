@@ -108,9 +108,9 @@ export class LevelProps {
     }
   }
 
-  showSleeper(x: number, z: number, on: boolean): void {
+  showSleeper(x: number, z: number, on: boolean, now = 0): void {
     this.zzz.visible = on
-    if (on) this.zzz.position.set(x, 2.4 + Math.sin(performance.now() / 280) * 0.18, z)
+    if (on) this.zzz.position.set(x, 2.4 + Math.sin(now / 280) * 0.18, z)
   }
 
   showBeacon(x: number, z: number, on: boolean): void {
@@ -121,7 +121,7 @@ export class LevelProps {
     }
   }
 
-  update(dt: number, nextRing: number): void {
+  update(dt: number, nextRing: number, now = 0): void {
     for (let i = 0; i < this.rings.length; i++) {
       const ring = this.rings[i]
       ring.group.rotation.y += dt * (i === nextRing ? 1.6 : 0.5)
@@ -130,13 +130,13 @@ export class LevelProps {
       if (ring.done) mat.color.set(0x7dce4a)
       else if (i === nextRing) mat.color.set(0xffe066)
       else mat.color.set(0x9ad8ff)
-      const pulse = i === nextRing ? 1 + Math.sin(performance.now() / 140) * 0.08 : 1
+      const pulse = i === nextRing ? 1 + Math.sin(now / 140) * 0.08 : 1
       ring.group.scale.setScalar(pulse)
     }
     for (const heart of this.hearts) {
       heart.group.visible = heart.alive
       if (!heart.alive) continue
-      heart.group.position.y = 0.12 + Math.sin(performance.now() / 220 + heart.x) * 0.1
+      heart.group.position.y = 0.12 + Math.sin(now / 220 + heart.x) * 0.1
       heart.group.rotation.y += dt * 1.4
     }
     if (this.beacon.visible) this.beacon.rotation.y += dt * 1.2

@@ -24,7 +24,6 @@ export const START_SIZE = 10
 export const MAX_SEGMENTS = 46
 export const SNAKE_SCALE = 0.66
 export const FEVER_DURATION = 7
-export const FEVER_FILL = 1
 
 export const BIOMES: {
   id: BiomeId

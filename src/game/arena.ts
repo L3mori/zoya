@@ -147,22 +147,6 @@ export class ArenaToys {
     }
   }
 
-  placeBoostRingsAt(spots: { x: number; z: number }[]): void {
-    this.persist = true
-    for (let i = 0; i < this.rings.length; i++) {
-      const ring = this.rings[i]
-      const spot = spots[i]
-      if (!spot) {
-        this.hideRing(ring)
-        continue
-      }
-      ring.x = spot.x
-      ring.z = spot.z
-      ring.cool = 0
-      ring.mesh.visible = true
-    }
-  }
-
   syncPhase(phase: RunPhase): boolean {
     let chestsAppeared = false
     const toysOn = phase !== 'early'
@@ -184,7 +168,7 @@ export class ArenaToys {
     return chestsAppeared
   }
 
-  update(dt: number, toysOn = true): void {
+  update(dt: number, toysOn = true, now = 0): void {
     for (const chest of this.chests) {
       chest.fresh = Math.max(0, chest.fresh - dt)
       if (!chest.alive) {
@@ -193,17 +177,17 @@ export class ArenaToys {
         continue
       }
       chest.group.visible = true
-      const ping = chest.fresh > 0 ? 1 + Math.sin(performance.now() / 90) * 0.12 : 1
+      const ping = chest.fresh > 0 ? 1 + Math.sin(now / 90) * 0.12 : 1
       chest.group.scale.setScalar(ping)
-      chest.group.position.set(chest.x, Math.sin(performance.now() / 320 + chest.x) * 0.08, chest.z)
+      chest.group.position.set(chest.x, Math.sin(now / 320 + chest.x) * 0.08, chest.z)
       chest.group.rotation.y += dt * 0.6
     }
     for (const pad of this.pads) {
       pad.cool = Math.max(0, pad.cool - dt)
       pad.mesh.visible = toysOn
       if (!toysOn) continue
-      pad.mesh.position.set(pad.x, 0.16 + Math.sin(performance.now() / 240 + pad.z) * 0.04, pad.z)
-      pad.mesh.scale.y = 0.28 + Math.sin(performance.now() / 180) * 0.03
+      pad.mesh.position.set(pad.x, 0.16 + Math.sin(now / 240 + pad.z) * 0.04, pad.z)
+      pad.mesh.scale.y = 0.28 + Math.sin(now / 180) * 0.03
     }
     for (const ring of this.rings) {
       ring.cool = Math.max(0, ring.cool - dt)
@@ -211,7 +195,7 @@ export class ArenaToys {
         ring.mesh.visible = false
         continue
       }
-      ring.mesh.position.set(ring.x, 0.02 + Math.sin(performance.now() / 260 + ring.x) * 0.03, ring.z)
+      ring.mesh.position.set(ring.x, 0.02 + Math.sin(now / 260 + ring.x) * 0.03, ring.z)
       ring.mesh.rotation.y += dt * 0.8
       ring.mesh.visible = ring.cool <= 0
     }

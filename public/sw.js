@@ -1,4 +1,4 @@
-const CACHE = 'zoya-shell-v8'
+const CACHE = 'zoya-shell-__BUILD__'
 const SHELL = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
+  /* BUILD_ASSETS */
 ]
 
 self.addEventListener('install', (event) => {

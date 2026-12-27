@@ -2,10 +2,12 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type { AiPersonality, HatId, SkinId } from './config'
 import { MAX_SEGMENTS, SNAKE_SCALE, skinById } from './config'
+import { wrapAngle } from './math'
 import { solid } from './textures'
 
 const ROUND = new RoundedBoxGeometry(1, 1, 1, 2, 0.22)
 const SPHERE = new THREE.SphereGeometry(1, 10, 8)
+const HISTORY_CAP = 900
 const _m = new THREE.Matrix4()
 const _p = new THREE.Vector3()
 const _q = new THREE.Quaternion()
@@ -50,7 +52,13 @@ export class Snake {
   body: Point[] = []
   group = new THREE.Group()
   tag: HTMLDivElement
-  private history: Point[] = []
+  tagStamp = ''
+  private histX = new Float32Array(HISTORY_CAP)
+  private histZ = new Float32Array(HISTORY_CAP)
+  private histStart = 0
+  private histLen = 0
+  private bodySlots: Point[] = Array.from({ length: MAX_SEGMENTS }, () => ({ x: 0, z: 0 }))
+  private look = skinById('axolotl')
   private mesh: THREE.InstancedMesh
   private head: THREE.Group
   private extras: THREE.Group
@@ -67,6 +75,7 @@ export class Snake {
   constructor(name: string, skin: SkinId, isPlayer: boolean) {
     this.name = name
     this.skin = skin
+    this.look = skinById(skin)
     this.isPlayer = isPlayer
     const mat = solid(0xffffff)
     this.materials.push(mat)
@@ -167,11 +176,13 @@ export class Snake {
     this.shielded = false
     this.lookX = x + Math.sin(heading) * 4
     this.lookZ = z + Math.cos(heading) * 4
-    this.history = []
-    this.body = []
-    for (let i = 0; i < 24; i++) this.history.push({ x, z: z - i * 0.14 })
+    this.histStart = 0
+    this.histLen = 0
+    this.body.length = 0
+    for (let i = 0; i < 24; i++) this.pushHistory(x, z - i * 0.14)
     this.group.visible = true
     this.tag.hidden = false
+    this.tagStamp = ''
     this.rebuildBody()
   }
 
@@ -221,14 +232,12 @@ export class Snake {
   }
 
   turnToward(target: number, dt: number, rate: number): void {
-    let diff = target - this.heading
-    while (diff > Math.PI) diff -= Math.PI * 2
-    while (diff < -Math.PI) diff += Math.PI * 2
+    const diff = wrapAngle(target - this.heading)
     const max = rate * dt
     this.heading += Math.max(-max, Math.min(max, diff))
   }
 
-  update(dt: number, speed: number, arena: number, boostMult = 1.55): void {
+  update(dt: number, speed: number, arena: number, boostMult = 1.55, now = 0): void {
     if (!this.alive) return
     this.invuln = Math.max(0, this.invuln - dt)
     this.chomp = Math.max(0, this.chomp - dt)
@@ -254,10 +263,9 @@ export class Snake {
       const inward = Math.atan2(-this.x, -this.z)
       this.turnToward(inward, dt, 6)
     }
-    this.history.push({ x: this.x, z: this.z })
-    if (this.history.length > 900) this.history.splice(0, this.history.length - 900)
+    this.pushHistory(this.x, this.z)
     this.rebuildBody()
-    this.syncVisual(dt)
+    this.syncVisual(now)
   }
 
   containsPoint(px: number, pz: number, pad: number): boolean {
@@ -276,19 +284,39 @@ export class Snake {
     for (const mat of this.materials) mat.dispose()
   }
 
+  private pushHistory(x: number, z: number): void {
+    if (this.histLen < HISTORY_CAP) {
+      const i = (this.histStart + this.histLen) % HISTORY_CAP
+      this.histX[i] = x
+      this.histZ[i] = z
+      this.histLen += 1
+      return
+    }
+    this.histX[this.histStart] = x
+    this.histZ[this.histStart] = z
+    this.histStart = (this.histStart + 1) % HISTORY_CAP
+  }
+
+  private historyX(index: number): number {
+    return this.histX[(this.histStart + index) % HISTORY_CAP]
+  }
+
+  private historyZ(index: number): number {
+    return this.histZ[(this.histStart + index) % HISTORY_CAP]
+  }
+
   private rebuildBody(): void {
     const count = this.segmentCount
     const spacing = (0.4 + Math.min(this.size, 36) * 0.0028) * (this.isBoss ? 1.08 : 1)
-    this.body = []
+    this.body.length = 0
     let remaining = spacing
-    let i = this.history.length - 1
+    let i = this.histLen - 1
     let cx = this.x
     let cz = this.z
     for (let s = 0; s < count; s++) {
       while (remaining > 0 && i > 0) {
-        const prev = this.history[i - 1]
-        const dx = prev.x - cx
-        const dz = prev.z - cz
+        const dx = this.historyX(i - 1) - cx
+        const dz = this.historyZ(i - 1) - cz
         const dist = Math.hypot(dx, dz)
         if (dist >= remaining) {
           const t = remaining / (dist || 1)
@@ -297,18 +325,21 @@ export class Snake {
           remaining = 0
         } else {
           remaining -= dist
-          cx = prev.x
-          cz = prev.z
+          cx = this.historyX(i - 1)
+          cz = this.historyZ(i - 1)
           i -= 1
         }
       }
-      this.body.push({ x: cx, z: cz })
+      const slot = this.bodySlots[s]
+      slot.x = cx
+      slot.z = cz
+      this.body.push(slot)
       remaining = spacing
     }
   }
 
-  private syncVisual(dt: number): void {
-    const look = skinById(this.skin)
+  private syncVisual(now: number): void {
+    const look = this.look
     const scale = (0.48 + Math.min(this.size, 42) * 0.0046) * (SNAKE_SCALE / 0.66)
     const count = this.body.length
     this.mesh.count = count
@@ -320,12 +351,12 @@ export class Snake {
       _p.set(part.x, scale * 0.52 * taper + this.hopY, part.z)
       _e.set(0, yaw, 0)
       _q.setFromEuler(_e)
-      const pulse = this.isPlayer && this.invuln > 0 && Math.sin(performance.now() / 70) > 0 ? 0.82 : 1
+      const pulse = this.isPlayer && this.invuln > 0 && Math.sin(now / 70) > 0 ? 0.82 : 1
       const bodyScale = scale * taper * pulse
       _s.set(bodyScale, bodyScale * 0.92, bodyScale)
       _m.compose(_p, _q, _s)
       this.mesh.setMatrixAt(i, _m)
-      this.mesh.setColorAt(i, this.segmentColor(i, look.body, look.accent))
+      this.mesh.setColorAt(i, this.segmentColor(i, look.body, look.accent, now))
     }
     this.mesh.instanceMatrix.needsUpdate = true
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
@@ -333,7 +364,7 @@ export class Snake {
     const chomp = this.chomp > 0 ? this.chomp / 0.24 : 0
     this.head.position.set(this.x, scale * 0.6 + this.hopY, this.z)
     this.head.rotation.y = this.heading
-    const glow = this.telegraph > 0 ? 1.18 + Math.sin(performance.now() / 50) * 0.08 : 1
+    const glow = this.telegraph > 0 ? 1.18 + Math.sin(now / 50) * 0.08 : 1
     const headScale = scale * 1.14 * glow * (this.isBoss ? 1.16 : 1)
     this.head.scale.set(headScale * (1 + chomp * 0.12), headScale * (1 - chomp * 0.16), headScale * (1 + chomp * 0.1))
     this.mouth.scale.y = this.chomp > 0 ? 0.26 : 0.1
@@ -353,11 +384,10 @@ export class Snake {
       for (const pupil of this.pupils) pupil.scale.set(0.09, 0.11, 0.07)
     }
     if (this.wingL && this.wingR) {
-      const flap = Math.sin(performance.now() / 80) * 0.5
+      const flap = Math.sin(now / 80) * 0.5
       this.wingL.rotation.z = 0.6 + flap
       this.wingR.rotation.z = -0.6 - flap
     }
-    void dt
   }
 
   private aimPupils(): void {
@@ -377,9 +407,9 @@ export class Snake {
     }
   }
 
-  private segmentColor(index: number, body: number, accent: number): THREE.Color {
+  private segmentColor(index: number, body: number, accent: number, now: number): THREE.Color {
     if (this.fever || this.skin === 'rainbow') {
-      _c.setHSL((index * 0.08 + performance.now() / 1800) % 1, 0.78, 0.6)
+      _c.setHSL((index * 0.08 + now / 1800) % 1, 0.78, 0.6)
       return _c
     }
     if (this.skin === 'bee') {
